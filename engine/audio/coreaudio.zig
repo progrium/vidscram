@@ -120,7 +120,10 @@ const Api = struct {
 var api_storage: Api = undefined;
 var api_loaded = false;
 
-pub const Error = error{ Unsupported, FrameworkMissing, CoreAudio, NoSuchDevice, NoInputChannels, NoOutputChannels, UnsupportedFormat, InputChannelOutOfRange };
+pub const Error = error{ Unsupported, FrameworkMissing, CoreAudio, NoSuchDevice, NoInputChannels, NoOutputChannels, UnsupportedFormat, InputChannelOutOfRange, SampleRateMismatch };
+
+/// The side and rate of the last SampleRateMismatch.
+pub var mismatch: struct { device: [128]u8 = @splat(0), len: usize = 0, rate: f64 = 0 } = .{};
 
 /// Status of the last failed Core Audio call, for error messages.
 pub var last_status: OSStatus = 0;
@@ -478,6 +481,16 @@ pub const Session = struct {
             if (firstStream(opts.output.id, scope_output)) |s| o.stream_latency = getValue(u32, s, sel.latency, scope_global) catch 0;
             break :blk o;
         } else try configure(rt.io, opts.output, scope_output, opts);
+        // The engine is 48 kHz throughout; a device that will not switch
+        // (Bluetooth headsets in call mode run 16 or 24 kHz) would play
+        // everything at the wrong speed, so refuse to start.
+        for ([_]*const Side{ &input, &output }) |side| if (side.rate != opts.sample_rate) {
+            const n = side.device.name();
+            mismatch.len = @min(n.len, mismatch.device.len);
+            @memcpy(mismatch.device[0..mismatch.len], n[0..mismatch.len]);
+            mismatch.rate = side.rate;
+            return error.SampleRateMismatch;
+        };
         const s = gpa.create(Session) catch return error.CoreAudio;
         s.* = .{ .rt = rt, .opts = opts, .input = input, .output = output, .duplex = duplex };
         return s;

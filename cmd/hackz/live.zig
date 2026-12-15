@@ -120,6 +120,7 @@ fn caFail(out: *std.Io.Writer, what: []const u8, err: anyerror) !u8 {
     var buf: [128]u8 = undefined;
     try out.print("Core Audio failed while {s}: {s}", .{ what, @errorName(err) });
     if (err == error.CoreAudio) try out.print(" ({s})", .{ca.lastError(&buf)});
+    if (err == error.SampleRateMismatch) try out.print(": {s} runs at {d:.0} Hz and would not switch to 48000 Hz. Bluetooth headsets drop to 16-24 kHz while their microphone is in use; pick another --input (e.g. BuiltInMicrophoneDevice)", .{ ca.mismatch.device[0..ca.mismatch.len], ca.mismatch.rate });
     try out.writeAll("\n");
     return 1;
 }
@@ -693,6 +694,7 @@ const Raw = struct {
     safety_frames: [2]u32 = .{ 0, 0 },
     io_frames_min: u32 = 0,
     io_frames_max: u32 = 0,
+    effective_output_rate: f64 = 0,
     estimated_latency_ms: ?f64 = null,
     mean_ring_fill_frames: f64 = 0,
     callbacks: u64,
@@ -860,12 +862,16 @@ fn report(a: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, dir_path: []const u
             raw.estimated_latency_ms = est_ms;
             try pcts.append(a, try pct(a, "io_cycle_wall_ns", .wall, io_p));
 
-            const rate_ok = s.input.rate == 48_000 and s.output.rate == 48_000;
+            // The rate the output actually ran at, by the wall clock: a
+            // device can report 48 kHz and still cycle slower.
+            const effective = @as(f64, @floatFromInt(raw.io_cycles * raw.io_frames_max)) / x.ran_s;
+            raw.effective_output_rate = effective;
+            const rate_ok = s.input.rate == 48_000 and s.output.rate == 48_000 and @abs(effective - 48_000) < 480;
             const buf_ok = s.input.buffer_frames == x.opts.buffer and s.output.buffer_frames == x.opts.buffer and raw.io_frames_max == x.opts.buffer;
-            try add(a, &checks, "device", if (rate_ok and buf_ok) .pass else .fail, "in: {s} ({s}) {d:.0} Hz buffer {d}; out: {s} ({s}) {d:.0} Hz buffer {d}; I/O cycles of {d}-{d} frames; {s}", .{
-                s.input.device.name(),  s.input.device.transportName(),  s.input.rate,                              s.input.buffer_frames,
-                s.output.device.name(), s.output.device.transportName(), s.output.rate,                             s.output.buffer_frames,
-                raw.io_frames_min,      raw.io_frames_max,               if (s.duplex) "duplex" else "two devices",
+            try add(a, &checks, "device", if (rate_ok and buf_ok) .pass else .fail, "in: {s} ({s}) {d:.0} Hz buffer {d}; out: {s} ({s}) {d:.0} Hz buffer {d}; I/O cycles of {d}-{d} frames at {d:.0} Hz by the wall clock; {s}", .{
+                s.input.device.name(),  s.input.device.transportName(),  s.input.rate,  s.input.buffer_frames,
+                s.output.device.name(), s.output.device.transportName(), s.output.rate, s.output.buffer_frames,
+                raw.io_frames_min,      raw.io_frames_max,               effective,     if (s.duplex) "duplex" else "two devices",
             });
             const bt = s.input.device.isBluetooth() or s.output.device.isBluetooth();
             try add(a, &checks, "live_latency_estimate_below_15ms", if (bt or est_ms > 15) .fail else .pass, "estimate {d:.2} ms = input path {d} + input buffer {d} + schedule {d} + output buffer {d} + output path {d} frames + ring {d:.1} (device-reported; not a measurement, see analog_latency_p95_15ms){s}", .{
