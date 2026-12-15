@@ -1,0 +1,25 @@
+Spike A1 · descriptor dsp.attackVector · linux x86_64
+
+sweep: 1152 trials (3 sounds x 64 offsets x 6 handoffs), all placed exactly
+  worst block rounding 63 samples at offset 25
+  onset estimate error, max samples per sound: 0 6 0
+  handoff  on-time  fallback  stale-dropped  worker slack min..max (min at offset)
+  1            192         0              0  153..216 (25)
+  2            192         0              0  89..152 (25)
+  3            192         0              0  25..88 (25)
+  4             75       117            117  -39..24 (25)
+  5              0       192            192  -103..-40 (25)
+  never          0       192              0  -
+
+soak: 1000 hits, 998 detected, 0 false triggers, 782 on time, 216 fallbacks, 133 stale dropped
+  slack of on-time decisions: min 0 p50 165 p95 211 p99 216 max 216 samples
+  right sound: 779/782 decisions, 216/216 fallbacks
+  onset estimate error: p50 0 p95 61 p99 109 max 218 samples
+
+wall clock, real worker thread, 4 CPUs, 30 s per run (not device timing)
+  idle: 22839 callbacks, 1 underruns; callback p50 836 p95 6654 p99 15934 max 1326390 ns
+    120 hits, 120 on time, 0 fallbacks, 0 stale; slack min 153 p50 186 samples
+  loaded: 22839 callbacks, 1949 underruns; callback p50 853 p95 6308 p99 14303 max 381558 ns
+    120 hits, 109 on time, 11 fallbacks, 11 stale; slack min 10 p50 130 samples
+
+overall: unverified (wrote engine/audio/a1/report.json and a1_trials.jsonl)
