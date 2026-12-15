@@ -13,6 +13,8 @@
 const std = @import("std");
 pub const contracts = @import("contracts");
 pub const clock = @import("clock");
+const dsp = @import("dsp");
+const search = @import("search");
 const Sample = contracts.Sample;
 const block = contracts.block_frames;
 
@@ -84,6 +86,15 @@ pub const Engine = struct {
     /// Renderer reads outside a source's PCM. Expected 0; replay reports it.
     boundary_reads: u64 = 0,
 
+    /// The search index and its selector, when body re-selection is on.
+    /// Heap-allocated so the selector's pointers survive moving the engine.
+    indexed: ?*Indexed = null,
+
+    const Indexed = struct {
+        collection: search.Collection,
+        selector: select.SearchSelector,
+    };
+
     const inflight_len = 32;
     const Inflight = struct {
         live: bool = false,
@@ -97,9 +108,33 @@ pub const Engine = struct {
         decision: core.BodyDecision = undefined,
     };
 
+    /// Replay and live entry point. When the collection's body fragments
+    /// carry real descriptors (a `features_ref`, as the importer writes
+    /// them), body re-selection runs over lane C's exact search with lane
+    /// B's `dsp.bodyQueryVector`. Hand-made vector tables without features,
+    /// like the tiny fixture's, leave it off: a selection then holds until
+    /// the gate closes or its source ends.
     pub fn init(gpa: std.mem.Allocator, ctx: *const contracts.engine.Context) !Engine {
-        _ = gpa; // every buffer is fixed-size and lives in the engine
-        return initOptions(ctx, .performance(ctx.settings));
+        var opts: Options = .performance(ctx.settings);
+        var indexed: ?*Indexed = null;
+        for (ctx.collection.fragments) |f| {
+            if (f.kind != .body or f.features_ref < 0) continue;
+            const ix = try gpa.create(Indexed);
+            errdefer gpa.destroy(ix);
+            ix.collection = try search.Collection.build(gpa, ctx.collection.fragments, ctx.collection.manifest.sources);
+            ix.selector = .{
+                .collection = &ix.collection,
+                .vectorFn = dsp.bodyQueryVector,
+                .active = ctx.settings.active_groups,
+                .continuity = ctx.settings.continuity,
+            };
+            opts.body = ix.selector.selector();
+            indexed = ix;
+            break;
+        }
+        var engine = initOptions(ctx, opts);
+        engine.indexed = indexed;
+        return engine;
     }
 
     /// The context's collection must outlive the engine: resident attacks
@@ -116,8 +151,11 @@ pub const Engine = struct {
     }
 
     pub fn deinit(self: *Engine, gpa: std.mem.Allocator) void {
-        _ = self;
-        _ = gpa;
+        if (self.indexed) |ix| {
+            ix.collection.deinit(gpa);
+            gpa.destroy(ix);
+        }
+        self.indexed = null;
     }
 
     pub fn processBlock(self: *Engine, block_start: Sample, input: *const [block]f32, output: *[block]f32, rec: *Recorder) void {

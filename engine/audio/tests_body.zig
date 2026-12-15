@@ -485,3 +485,65 @@ test "search selector: holds a matching selection, cuts when the input moves to 
     // Queries and candidates were traced with the opaque vector intact.
     try std.testing.expect(run.engine.core.stats.body_cuts >= 1);
 }
+
+test "Engine.init re-selects bodies when the collection carries real descriptors" {
+    const dsp = @import("dsp");
+    const rig = try a1.Rig.create(gpa);
+    defer rig.destroy(gpa);
+
+    // Describe the tiny sources the way the importer does.
+    var frags: std.ArrayList(contracts.Fragment) = .empty;
+    defer frags.deinit(gpa);
+    var base: i64 = 0;
+    for (rig.loaded.manifest.sources) |src| {
+        var d = try dsp.describeSourceI16(gpa, src.source_id, @splat(@intCast(src.source_id)), rig.loaded.sourcePcm(src));
+        defer d.deinit(gpa);
+        for (d.fragments) |f| {
+            var g = f;
+            g.features_ref += base;
+            try frags.append(gpa, g);
+        }
+        base += @intCast(d.features.len);
+    }
+    var loaded = rig.loaded;
+    loaded.fragments = frags.items;
+    const ctx: contracts.engine.Context = .{ .collection = &loaded, .settings = .{ .continuity = 0 } };
+
+    const input = try rig.fx.performance();
+    const output = try gpa.alloc(f32, input.len);
+    defer gpa.free(output);
+    var rec = try Recorder.init(gpa, contracts.causality.recorder_capacity(input.len));
+    defer rec.deinit(gpa);
+    try contracts.causality.run(audio.Engine, gpa, &ctx, input, output, &rec);
+
+    var body_queries: usize = 0;
+    var attacks: usize = 0;
+    var decisions: usize = 0;
+    for (rec.items()) |r| switch (r.payload) {
+        .query => |q| {
+            try std.testing.expect(q.isWellFormed());
+            if (q.kind == .body) {
+                body_queries += 1;
+                try std.testing.expectEqual(q.observation_end + 384, q.deadline);
+            }
+        },
+        .render => |e| switch (e.transition) {
+            .attack => attacks += 1,
+            .@"continue", .crossfade => {
+                decisions += 1;
+                try std.testing.expectEqual(e.due_sample, e.actual_sample);
+            },
+            else => {},
+        },
+        else => {},
+    };
+    try std.testing.expectEqual(@as(usize, 4), attacks);
+    try std.testing.expect(body_queries >= 20);
+    try std.testing.expect(decisions >= 20);
+
+    // And it stays causal with search in the loop.
+    var cut: usize = 64 * 100;
+    while (cut <= input.len) : (cut += 64 * 150) {
+        _ = try contracts.causality.expectCausal(audio.Engine, gpa, &ctx, input, cut, 0xC0FFEE);
+    }
+}
