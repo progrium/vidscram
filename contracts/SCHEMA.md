@@ -88,10 +88,13 @@ Ranking is a total order: lower distance first, then lower `fragment_id` (`candi
     "pcm_start": 0, "pcm_end": 48000,
     "time_base": {"num": 1, "den": 1000},
     "audio_pts_origin": 40, "video_pts_origin": 0,
-    "frames": [{"pts": 0, "byte_offset": 0, "byte_len": 43200}, …]
+    "frames": [{"pts": 0, "byte_offset": 0, "byte_len": 43200}, …],
+    "proxy_codec": "rgb24", "proxy_width": 160, "proxy_height": 90
   }]
 }
 ```
+
+`proxy_codec` is `rgb24` (raw frames) or `jpeg` (baseline JPEG per frame). `proxy_width`/`proxy_height` of 0 mean unknown; readers may infer. These three fields were appended after v1 froze; readers default them, so the version is unchanged.
 
 `Manifest.validate` rejects other `version`, `feature_version` or `sample_rate` values, and overlapping or empty bounds. PTS are on the original timeline. `Source.ptsOfSample` and `Source.frameAt` map a source sample to its PTS and to the proxy frame on screen.
 

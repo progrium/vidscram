@@ -32,6 +32,9 @@ pub const FrameRef = struct {
     byte_len: u32,
 };
 
+/// How frames.pack entries are encoded.
+pub const ProxyCodec = enum { rgb24, jpeg };
+
 pub const Source = struct {
     source_id: t.SourceId,
     /// Source group bit used by Query.active_groups (0..63).
@@ -52,6 +55,10 @@ pub const Source = struct {
     video_pts_origin: i64,
     /// Proxy frames in presentation order.
     frames: []const FrameRef = &.{},
+    /// Proxy encoding and size. 0 means unknown (readers may infer).
+    proxy_codec: ProxyCodec = .rgb24,
+    proxy_width: u32 = 0,
+    proxy_height: u32 = 0,
 
     pub fn len(self: Source) t.Sample {
         return self.pcm_end - self.pcm_start;

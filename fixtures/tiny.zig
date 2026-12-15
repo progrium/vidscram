@@ -635,6 +635,9 @@ pub fn generate(gpa: std.mem.Allocator) !Fixture {
             .audio_pts_origin = s.audio_pts_origin,
             .video_pts_origin = s.video_pts_origin,
             .frames = frames,
+            .proxy_codec = .rgb24,
+            .proxy_width = frame_w,
+            .proxy_height = frame_h,
         };
         exp_sources[i] = .{
             .source_id = s.id,

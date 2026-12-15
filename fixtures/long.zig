@@ -193,6 +193,9 @@ pub fn write(gpa: std.mem.Allocator, io: std.Io, dir: std.Io.Dir) !void {
             .audio_pts_origin = 0,
             .video_pts_origin = 0,
             .frames = refs,
+            .proxy_codec = .rgb24,
+            .proxy_width = frame_w,
+            .proxy_height = frame_h,
         };
     }
     const manifest: c.Manifest = .{ .sources = &sources };
