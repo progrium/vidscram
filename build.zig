@@ -167,7 +167,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    for ([_][]const u8{ "contracts", "search", "fixture" }) |dep| bench_mod.addImport(dep, mods[indexOf(dep)]);
+    for ([_][]const u8{ "contracts", "search", "fixture", "dsp" }) |dep| bench_mod.addImport(dep, mods[indexOf(dep)]);
     const bench = b.addExecutable(.{ .name = "bench-search", .root_module = bench_mod });
     const bench_step = b.step("bench", "Run benchmarks (use -Doptimize=ReleaseFast)");
     bench_step.dependOn(&b.addRunArtifact(bench).step);

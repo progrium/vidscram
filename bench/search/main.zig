@@ -23,6 +23,7 @@ const builtin = @import("builtin");
 pub const contracts = @import("contracts");
 pub const search = @import("search");
 pub const fixture = @import("fixture");
+const m2 = @import("m2.zig");
 
 const c = contracts;
 const scan = search.scan;
@@ -274,6 +275,12 @@ pub fn main(init: std.process.Init) !void {
 
     if (builtin.mode == .debug) try w.writeAll("warning: Debug build; use -Doptimize=ReleaseFast for real numbers\n");
 
+    if (init.environ_map.get("HACKZ_BENCH")) |mode| {
+        if (std.mem.eql(u8, mode, "m2")) return mainM2(init, w);
+        std.debug.print("unknown HACKZ_BENCH={s} (m2)\n", .{mode});
+        return error.Usage;
+    }
+
     const t_gen = now();
     var corpus = try search.synthetic.generate(gpa, search.synthetic.c1);
     defer corpus.deinit(gpa);
@@ -410,4 +417,87 @@ fn mb(bytes: usize) f64 {
 fn find(rows: []const Row, kind: c.Kind, v: Variant) Row {
     for (rows) |r| if (r.kind == kind and r.variant == v) return r;
     unreachable;
+}
+
+/// HACKZ_BENCH=m2: retrieval on perception's real descriptors (plan §4,
+/// M2). Slow (describes ten minutes of audio and scores every row for
+/// every query), so CI runs only the synthetic benchmark.
+fn mainM2(init: std.process.Init, w: *std.Io.Writer) !void {
+    const gpa = init.gpa;
+    const arena = init.arena.allocator();
+    const t0 = now();
+    var corpus = try m2.buildCorpus(gpa);
+    defer corpus.deinit(gpa);
+    var ix = try Index.build(gpa, .body, corpus.fragments, &corpus.sources);
+    defer ix.deinit(gpa);
+    const qs = try m2.queries(gpa, &corpus.stats);
+    defer gpa.free(qs);
+    try w.print("described and indexed in {d:.1} s\n", .{@as(f64, @floatFromInt(now() - t0)) / 1e9});
+
+    const rep = try m2.run(gpa, &corpus, &ix, qs, .logmel, null);
+    try w.writeAll("\n[index vector: standardized log-mel (spec §4, perception's body vector)]\n");
+    try m2.print(w, rep);
+
+    {
+        const pf = try m2.withPerceptualVectors(gpa, &corpus);
+        defer gpa.free(pf);
+        var pix = try Index.build(gpa, .body, pf, &corpus.sources);
+        defer pix.deinit(gpa);
+        const prep = try m2.run(gpa, &corpus, &pix, qs, .perceptual, null);
+        try w.writeAll("\n[experiment: index vector laid out from the perceptual cues, L2]\n");
+        try m2.print(w, prep);
+        const lrep = try m2.run(gpa, &corpus, &pix, qs, .perceptual, .l1);
+        try w.writeAll("\n[experiment: index vector laid out from the perceptual cues, L1]\n");
+        try m2.print(w, lrep);
+    }
+
+    // Latency on the real vectors.
+    const flat = try gpa.alloc(f32, qs.len * c.types.body_dims);
+    defer gpa.free(flat);
+    for (qs, 0..) |q, i| @memcpy(flat[i * c.types.body_dims ..][0..c.types.body_dims], q.vector.slice());
+    var rows: [3]Row = undefined;
+    for ([_]Variant{ .f32_warm, .f16_warm, .f16_cold }, &rows) |v, *r| r.* = try runVariant(gpa, &ix, flat, v);
+    try w.print("\n{s:<16} {s:>8} {s:>9} {s:>9} {s:>9} {s:>9} {s:>7}\n", .{ "variant", "queries", "p50 us", "p95 us", "p99 us", "max us", "pruned" });
+    for (rows) |r| try w.print("{s:<16} {d:>8} {d:>9.1} {d:>9.1} {d:>9.1} {d:>9.1} {d:>6.1}%\n", .{
+        @tagName(r.variant), r.stats.count, us(r.stats.p50), us(r.stats.p95), us(r.stats.p99), us(r.stats.max), if (r.rows_scanned > 0) 100 * r.rows_pruned / r.rows_scanned else 0,
+    });
+    const ag = try agreement(&ix, flat, qs.len);
+    try w.print("f16+rerank exact top-{d} recall on real vectors: {d}/{d}\n", .{ k, ag.f16_hits, ag.f16_total });
+    try w.flush();
+
+    const out_path = init.environ_map.get("HACKZ_BENCH_OUT") orelse return;
+    var pct: std.ArrayList(c.run_report.Percentiles) = .empty;
+    for (rows) |r| try pct.append(arena, .{
+        .name = try std.fmt.allocPrint(arena, "m2_body_{s}", .{@tagName(r.variant)}),
+        .clock = .wall,
+        .count = r.stats.count,
+        .p50 = r.stats.p50,
+        .p95 = r.stats.p95,
+        .p99 = r.stats.p99,
+        .max = r.stats.max,
+    });
+    var checks: std.ArrayList(c.run_report.Check) = .empty;
+    for (rep.presets) |p| {
+        try checks.append(arena, .{
+            .name = try std.fmt.allocPrint(arena, "perceptual_winner_recall_top32_{s}", .{@tagName(p.preset)}),
+            // Generated sounds verify plumbing only (plan §3): a miss is
+            // a real failure, a hit stays unverified until real recordings.
+            .status = if (m2.pct(p.recall[0], p.total) >= 95) .unverified else .fail,
+            .detail = try std.fmt.allocPrint(arena, "generated long fixture: winner in top 32/64/128/256 for {d:.1}/{d:.1}/{d:.1}/{d:.1}% of {d} queries; target 95% at 32", .{
+                m2.pct(p.recall[0], p.total), m2.pct(p.recall[1], p.total), m2.pct(p.recall[2], p.total), m2.pct(p.recall[3], p.total), p.total,
+            }),
+        });
+    }
+    const report: c.RunReport = .{
+        .commit = init.environ_map.get("GITHUB_SHA") orelse init.environ_map.get("HACKZ_COMMIT") orelse "unknown",
+        .machine = .{ .os = @tagName(builtin.os.tag), .arch = @tagName(builtin.cpu.arch), .cpu = builtin.cpu.model.name, .zig_version = builtin.zig_version_string },
+        .mode = .eval,
+        .seed = fixture.long.seed,
+        .percentiles = pct.items,
+        .checks = checks.items,
+    };
+    var aw: std.Io.Writer.Allocating = .init(arena);
+    try c.jsonl.writeDocument(&aw.writer, report);
+    try std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = out_path, .data = aw.written() });
+    try w.print("wrote {s}\n", .{out_path});
 }

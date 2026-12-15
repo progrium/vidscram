@@ -90,6 +90,9 @@ pub const Request = struct {
     k: usize,
     deadline: Deadline = .none,
     precision: Precision = .f16_rerank,
+    /// Override the kind's metric (spec §4: L1 attacks, L2 bodies). For
+    /// retrieval-feature experiments; leave null in the engine.
+    metric: ?Metric = null,
 };
 
 pub const Error = error{ WrongDims, BadK };
@@ -183,9 +186,14 @@ pub fn reportedDistance(kind: c.Kind, a: []const f32, b: []const f32) f32 {
 pub fn search(index: *const Index, req: Request, out: []c.Candidate) Error!Result {
     try check(index, req, out);
     const half = req.precision == .f16_rerank and index.half_ok;
+    const metric = req.metric orelse metricOf(index.kind);
     return switch (index.kind) {
-        .attack => if (half) scanHalf(c.types.attack_dims, .l1, index, req, out) else scanBlocked(c.types.attack_dims, .l1, f32, index.vectors, index, req, req.k, out),
-        .body => if (half) scanHalf(c.types.body_dims, .l2sq, index, req, out) else scanBlocked(c.types.body_dims, .l2sq, f32, index.vectors, index, req, req.k, out),
+        inline else => |kind| switch (metric) {
+            inline else => |m| if (half)
+                scanHalf(kind.dims(), m, index, req, out)
+            else
+                scanBlocked(kind.dims(), m, f32, index.vectors, index, req, req.k, out),
+        },
     };
 }
 
