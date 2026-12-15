@@ -1,6 +1,4 @@
-//! `hackz` command line. Subcommands are wired by the integration lane
-//! as the engine lanes land; until then they report "not implemented"
-//! with exit code 2 so scripts can tell a stub from a failure.
+//! `hackz` command line.
 
 const std = @import("std");
 const build_options = @import("build_options");
@@ -11,47 +9,171 @@ pub const dsp = @import("dsp");
 pub const search = @import("search");
 pub const media_import = @import("media_import");
 pub const video = @import("video");
+pub const replay = @import("replay.zig");
+pub const check = @import("check.zig");
+pub const wav = @import("wav.zig");
+pub const scripted = @import("scripted.zig");
+pub const collection_dir = @import("collection_dir.zig");
 
 const usage =
     \\usage: hackz <command> [args]
     \\
-    \\  index  <media-dir> --out <collection>      build a collection
-    \\  replay <collection> <performance.wav> --out <run>
-    \\  live   <collection> [--buffer 64]          macOS only
-    \\  report <run>                               write report.json
-    \\  version                                    print version info
+    \\  index  <media-dir> --out <collection>             build a collection
+    \\  replay <collection> <performance.wav> --out <run> [options]
+    \\           --engine scripted|audio   (default: audio if available)
+    \\           --script <events.jsonl>   render events for --engine scripted
+    \\           --expected <expected.json> --golden <hashes.json> [--bless]
+    \\           --inject future|expired|missing_proxy|corrupt_collection
+    \\  check  [--out <dir>] [--lanes <lanes.json>] [--inject ...] [--bless]
+    \\           regenerate fixtures, replay every engine, write one report
+    \\  report <run-dir>                                  summarize report.json
+    \\  live   <collection> [--buffer 64]                 macOS only
+    \\  version
+    \\
+    \\Exit status: 0 no failures (unverified checks allowed), 1 a check
+    \\failed, 2 not implemented, 64 usage error.
     \\
 ;
 
-const Command = enum { index, replay, live, report, version, help };
+const Command = enum { index, replay, check, report, live, version, help };
+
+const Args = struct {
+    list: []const []const u8,
+    i: usize = 2,
+
+    fn positional(self: *Args) ?[]const u8 {
+        if (self.i >= self.list.len) return null;
+        const v = self.list[self.i];
+        if (std.mem.startsWith(u8, v, "--")) return null;
+        self.i += 1;
+        return v;
+    }
+
+    fn flag(self: *Args) ?[]const u8 {
+        if (self.i >= self.list.len) return null;
+        const v = self.list[self.i];
+        self.i += 1;
+        return v;
+    }
+
+    fn value(self: *Args) ![]const u8 {
+        if (self.i >= self.list.len) return error.MissingValue;
+        self.i += 1;
+        return self.list[self.i - 1];
+    }
+};
 
 pub fn main(init: std.process.Init) !u8 {
-    const args = try init.minimal.args.toSlice(init.arena.allocator());
-    var buf: [1024]u8 = undefined;
+    const arena = init.arena.allocator();
+    const argv = try init.minimal.args.toSlice(arena);
+    var buf: [4096]u8 = undefined;
     var fw: std.Io.File.Writer = .init(.stdout(), init.io, &buf);
     const out = &fw.interface;
     defer out.flush() catch {};
 
-    if (args.len < 2) {
+    if (argv.len < 2) {
         try out.writeAll(usage);
         return 64;
     }
-    const cmd = std.meta.stringToEnum(Command, args[1]) orelse {
-        try out.print("unknown command: {s}\n{s}", .{ args[1], usage });
+    const cmd = std.meta.stringToEnum(Command, argv[1]) orelse {
+        try out.print("unknown command: {s}\n{s}", .{ argv[1], usage });
         return 64;
     };
+    var args: Args = .{ .list = argv };
+    return run(cmd, &args, init, out) catch |err| switch (err) {
+        error.Usage, error.MissingValue => {
+            try out.writeAll(usage);
+            return 64;
+        },
+        else => return err,
+    };
+}
+
+fn run(cmd: Command, args: *Args, init: std.process.Init, out: *std.Io.Writer) !u8 {
+    const arena = init.arena.allocator();
     switch (cmd) {
         .help => try out.writeAll(usage),
         .version => try out.print(
-            "hackz {s}\nzig {s}\ncollection v{d} features v{d} report v{d}\n",
-            .{ build_options.version, @import("builtin").zig_version_string, contracts.collection.version, contracts.collection.feature_version, contracts.run_report.version },
+            "hackz {s} ({s})\nzig {s}\ncollection v{d} features v{d} report v{d}\naudio engine: {s}\n",
+            .{ build_options.version, build_options.commit, @import("builtin").zig_version_string, contracts.collection.version, contracts.collection.feature_version, contracts.run_report.version, if (replay.has_audio_engine) "yes" else "not yet" },
         ),
-        else => {
+        .replay => {
+            var opts: replay.Options = .{
+                .collection_dir = args.positional() orelse return error.Usage,
+                .performance = args.positional() orelse return error.Usage,
+                .out_dir = "",
+                .engine = if (replay.has_audio_engine) .audio else .scripted,
+            };
+            while (args.flag()) |f| {
+                if (std.mem.eql(u8, f, "--out")) {
+                    opts.out_dir = try args.value();
+                } else if (std.mem.eql(u8, f, "--engine")) {
+                    opts.engine = std.meta.stringToEnum(replay.EngineKind, try args.value()) orelse return error.Usage;
+                } else if (std.mem.eql(u8, f, "--script")) {
+                    opts.script = try args.value();
+                } else if (std.mem.eql(u8, f, "--expected")) {
+                    opts.expected = try args.value();
+                } else if (std.mem.eql(u8, f, "--golden")) {
+                    opts.golden = try args.value();
+                } else if (std.mem.eql(u8, f, "--truth")) {
+                    opts.truth = try args.value();
+                } else if (std.mem.eql(u8, f, "--bless")) {
+                    opts.bless = true;
+                } else if (std.mem.eql(u8, f, "--inject")) {
+                    opts.inject = std.meta.stringToEnum(replay.Inject, try args.value()) orelse return error.Usage;
+                } else return error.Usage;
+            }
+            if (opts.out_dir.len == 0) return error.Usage;
+            const o = try replay.replay(init.gpa, init.io, opts);
+            return summarize(arena, init.io, try std.fs.path.join(arena, &.{ opts.out_dir, o.report_path }), out);
+        },
+        .check => {
+            var opts: check.Options = .{ .out_dir = "zig-out/check" };
+            while (args.flag()) |f| {
+                if (std.mem.eql(u8, f, "--out")) {
+                    opts.out_dir = try args.value();
+                } else if (std.mem.eql(u8, f, "--lanes")) {
+                    opts.lanes = try args.value();
+                } else if (std.mem.eql(u8, f, "--golden-dir")) {
+                    opts.golden_dir = try args.value();
+                } else if (std.mem.eql(u8, f, "--bless")) {
+                    opts.bless = true;
+                } else if (std.mem.eql(u8, f, "--inject")) {
+                    opts.inject = std.meta.stringToEnum(replay.Inject, try args.value()) orelse return error.Usage;
+                } else return error.Usage;
+            }
+            _ = try check.check(init.gpa, init.io, opts, arena);
+            return summarize(arena, init.io, try std.fs.path.join(arena, &.{ opts.out_dir, "report.json" }), out);
+        },
+        .report => {
+            const dir = args.positional() orelse return error.Usage;
+            return summarize(arena, init.io, try std.fs.path.join(arena, &.{ dir, "report.json" }), out);
+        },
+        .index, .live => {
             try out.print("hackz {s}: not implemented yet\n", .{@tagName(cmd)});
             return 2;
         },
     }
     return 0;
+}
+
+/// Print a report as a table; exit 1 if any check failed.
+fn summarize(arena: std.mem.Allocator, io: std.Io, path: []const u8, out: *std.Io.Writer) !u8 {
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(io, path, arena, .limited(1 << 24));
+    const r = try std.json.parseFromSliceLeaky(contracts.RunReport, arena, bytes, .{ .ignore_unknown_fields = true });
+    try out.print("{s}  ({s} mode, commit {s})\n", .{ path, @tagName(r.mode), r.commit });
+    for (r.checks) |ch| {
+        const mark = switch (ch.status) {
+            .pass => "PASS ",
+            .fail => "FAIL ",
+            .unverified => "-    ",
+        };
+        try out.print("  {s} {s}  {s}\n", .{ mark, ch.name, ch.detail });
+    }
+    for (r.percentiles) |pc| try out.print("  {s} ({s}, n={d}): p50 {d} p95 {d} p99 {d} max {d}\n", .{ pc.name, @tagName(pc.clock), pc.count, pc.p50, pc.p95, pc.p99, pc.max });
+    const overall = r.overall();
+    try out.print("overall: {s}\n", .{@tagName(overall)});
+    return if (overall == .fail) 1 else 0;
 }
 
 test {

@@ -25,6 +25,13 @@ jobs:
         run: zig build fixtures --summary all
       - name: Check fixture containers
         run: ci/check-fixture-containers.sh
+      - name: Unattended check (E1)
+        run: ci/check.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: check-report
+          path: zig-out/check/
       - name: Headless build for macOS (no Apple frameworks)
         run: zig build -Dtarget=aarch64-macos --summary all
       - name: Release build and bench

@@ -9,6 +9,7 @@
 const std = @import("std");
 pub const tiny = @import("tiny.zig");
 pub const golden = @import("golden.zig");
+pub const long = @import("long.zig");
 
 test {
     std.testing.refAllDecls(@This());
