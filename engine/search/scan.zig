@@ -54,6 +54,9 @@ pub const Result = struct {
     complete: bool,
     /// Rows whose distance was computed (skipped blocks excluded).
     rows_scanned: usize,
+    /// Rows among those whose distance was abandoned after a partial sum
+    /// proved they cannot enter the top k.
+    rows_pruned: usize = 0,
 };
 
 pub const Metric = enum { l1, l2sq };
@@ -126,15 +129,16 @@ const TopK = struct {
     }
 };
 
-/// Distance between two vectors, summed in dimension order. Every kernel
-/// reproduces this order exactly.
+/// Distance between two vectors, summed in dimension order with a fused
+/// multiply-add per L2 term. Every kernel reproduces this exactly, so all
+/// kernels agree bitwise on every CPU.
 pub fn distance(metric: Metric, a: []const f32, b: []const f32) f32 {
     var s: f32 = 0;
     for (a, b) |x, y| {
         const diff = x - y;
-        s += switch (metric) {
-            .l1 => @abs(diff),
-            .l2sq => diff * diff,
+        s = switch (metric) {
+            .l1 => s + @abs(diff),
+            .l2sq => @mulAdd(f32, diff, diff, s),
         };
     }
     return s;
@@ -168,6 +172,7 @@ fn scanBlocked(comptime dims: usize, comptime metric: Metric, index: *const Inde
     var top: TopK = .{ .out = out, .k = req.k, .index = index, .event_id = req.event_id };
     const active = req.active_groups.bits;
     var scanned: usize = 0;
+    var pruned: usize = 0;
     var complete = true;
     var thr: Block = @splat(std.math.inf(f32));
     const nblocks = index.blocks();
@@ -182,8 +187,11 @@ fn scanBlocked(comptime dims: usize, comptime metric: Metric, index: *const Inde
         const groups = index.block_groups[b];
         if (groups & active == 0) continue;
         const base = b * dims * block_rows;
-        const dist = blockDistances(dims, metric, vectors[base..][0 .. dims * block_rows], &q);
         scanned += block_rows;
+        const dist = blockDistances(dims, metric, vectors[base..][0 .. dims * block_rows], &q, thr) orelse {
+            pruned += block_rows;
+            continue;
+        };
         // NaN padding and every row farther than the current k-th compare
         // false here, so most blocks end after one vector compare.
         if (!@reduce(.Or, dist <= thr)) continue;
@@ -200,18 +208,30 @@ fn scanBlocked(comptime dims: usize, comptime metric: Metric, index: *const Inde
     }
     scanned = @min(scanned, index.len);
     top.finish(metric);
-    return .{ .len = top.len, .complete = complete, .rows_scanned = scanned };
+    return .{ .len = top.len, .complete = complete, .rows_scanned = scanned, .rows_pruned = @min(pruned, scanned) };
 }
 
-inline fn blockDistances(comptime dims: usize, comptime metric: Metric, v: *const [dims * block_rows]f32, q: *const [dims]Block) Block {
+/// Dimensions summed between pruning checks.
+pub const prune_dims = 8;
+
+/// Distances of one block's rows, or null once every lane's partial sum
+/// already exceeds `thr`. Every term is non-negative, so a partial sum is
+/// a lower bound on the full distance and pruning never drops a row that
+/// could enter the top k. Dimension-major blocks mean the pruned tail is
+/// never loaded. Rows are still summed in dimension order, so surviving
+/// distances are bitwise identical to `distance`.
+inline fn blockDistances(comptime dims: usize, comptime metric: Metric, v: *const [dims * block_rows]f32, q: *const [dims]Block, thr: Block) ?Block {
     var acc: Block = @splat(0);
     inline for (0..dims) |d| {
         const x: Block = v[d * block_rows ..][0..block_rows].*;
         const diff = x - q[d];
-        acc += switch (metric) {
-            .l1 => @abs(diff),
-            .l2sq => diff * diff,
+        acc = switch (metric) {
+            .l1 => acc + @abs(diff),
+            .l2sq => @mulAdd(Block, diff, diff, acc),
         };
+        if (d % prune_dims == prune_dims - 1 and d != dims - 1) {
+            if (!@reduce(.Or, acc <= thr)) return null;
+        }
     }
     return acc;
 }

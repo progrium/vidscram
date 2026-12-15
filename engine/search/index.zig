@@ -22,7 +22,7 @@ const c = @import("contracts");
 /// Rows per block. 16 f32 lanes is two AVX/AVX2 registers, one AVX-512
 /// register or four NEON registers; the independent partial sums keep the
 /// add chain from becoming the bottleneck.
-pub const block_rows = 16;
+pub const block_rows = 32;
 
 pub const Block = @Vector(block_rows, f32);
 
