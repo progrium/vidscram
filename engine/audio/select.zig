@@ -106,3 +106,160 @@ pub const SearchSelector = struct {
         return best;
     }
 };
+
+/// Elapsed hops since the onset at which `UnitSelector` re-picks: 5, 10,
+/// 25, 50 and 100 ms.
+pub const unit_checkpoints = [_]u32{ 1, 2, 5, 10, 20 };
+
+/// `Mode.units`: the source is cut into units at its indexed onsets.
+/// At each checkpoint the performance since its onset is compared with
+/// every unit's opening of the same length (the same history the live
+/// query has), and the voice moves to the closest unit at that same
+/// elapsed point when it beats the unit already playing by `improvement`.
+/// Between checkpoints and after the last one the unit plays on.
+pub const UnitSelector = struct {
+    units: []const Unit,
+    vectorFn: *const fn (history: []const f32) ?contracts.Vector,
+    improvement: f32 = 0.9,
+
+    pub const Unit = struct {
+        fragment_id: contracts.FragmentId,
+        source_id: contracts.SourceId,
+        /// The onset, in source samples.
+        edge: Sample,
+        /// Index vectors at each checkpoint; null where the unit is silent.
+        at: [unit_checkpoints.len]?contracts.Vector,
+    };
+
+    /// Unit vectors from the collection's attack fragments: the same
+    /// `vectorFn` over the same span the live query sees at each
+    /// checkpoint. Units too close to their source's end are skipped.
+    pub fn build(gpa: std.mem.Allocator, loaded: *const contracts.engine.Loaded, vectorFn: *const fn (history: []const f32) ?contracts.Vector) ![]Unit {
+        var units: std.ArrayList(Unit) = .empty;
+        errdefer units.deinit(gpa);
+        const last = unit_checkpoints[unit_checkpoints.len - 1] * @as(usize, @intCast(t.body_hop));
+        const buf = try gpa.alloc(f32, last);
+        defer gpa.free(buf);
+        for (loaded.fragments) |f| {
+            if (f.kind != .attack) continue;
+            const src = loaded.manifest.source(f.source_id) orelse continue;
+            if (f.source_sample + @as(Sample, @intCast(last)) > src.len()) continue;
+            const start: usize = @intCast(src.pcm_start + f.source_sample);
+            for (buf, loaded.pcm[start..][0..last]) |*o, x| o.* = @as(f32, @floatFromInt(x)) / 32768.0;
+            var u: Unit = .{ .fragment_id = f.fragment_id, .source_id = f.source_id, .edge = f.source_sample, .at = undefined };
+            for (unit_checkpoints, &u.at) |hops, *v| {
+                const end: usize = hops * @as(usize, @intCast(t.body_hop));
+                const from = end - @min(end, core.body_history);
+                v.* = vectorFn(buf[from..end]);
+            }
+            try units.append(gpa, u);
+        }
+        return units.toOwnedSlice(gpa);
+    }
+
+    pub fn selector(self: *UnitSelector) Selector {
+        return .{ .ctx = self, .selectFn = selectErased };
+    }
+
+    fn selectErased(ctx: *anyopaque, job: *const core.BodyJob) Answer {
+        const self: *UnitSelector = @ptrCast(@alignCast(ctx));
+        return self.select(job);
+    }
+
+    pub fn checkpointOf(elapsed: Sample) ?usize {
+        for (unit_checkpoints, 0..) |hops, i| {
+            if (elapsed == @as(Sample, hops) * t.body_hop) return i;
+        }
+        return null;
+    }
+
+    pub fn select(self: *const UnitSelector, job: *const core.BodyJob) Answer {
+        const elapsed = job.observation_end - job.onset;
+        const cp = checkpointOf(elapsed) orelse return .{};
+        const vector = self.vectorFn(job.history()) orelse return .{};
+        const query: contracts.Query = .{
+            .event_id = job.event_id,
+            .observation_end = job.observation_end,
+            .onset_sample = job.onset,
+            .deadline = job.due,
+            .active_groups = .all,
+            .kind = .body,
+            .vector = vector,
+        };
+        var best: ?usize = null;
+        var best_d: f32 = std.math.inf(f32);
+        var stay_d: ?f32 = null;
+        for (self.units, 0..) |u, i| {
+            const v = u.at[cp] orelse continue;
+            const d = search.scan.reportedDistance(.body, v.slice(), vector.slice());
+            if (d < best_d) {
+                best_d = d;
+                best = i;
+            }
+            if (job.continuation) |cont| {
+                if (cont.source_id == u.source_id and @abs(cont.source_sample - (u.edge + elapsed)) <= @divFloor(t.body_hop, 2)) stay_d = d;
+            }
+        }
+        const b = self.units[best orelse return .{ .query = query }];
+        const target: core.BodyDecision.Target = .{ .source_id = b.source_id, .source_sample = b.edge + elapsed };
+        var answer: Answer = .{ .query = query, .candidate = .{
+            .event_id = job.event_id,
+            .fragment_id = b.fragment_id,
+            .source_id = b.source_id,
+            .kind = .body,
+            .source_sample = target.source_sample,
+            .retrieval_distance = best_d,
+        } };
+        const cont = job.continuation orelse return answer;
+        if (cont.source_id == target.source_id and @abs(cont.source_sample - target.source_sample) <= @divFloor(t.body_hop, 2)) return answer;
+        // Playing something that is not a unit at this point (a resident
+        // fallback): take the best unit. Otherwise it must clearly win.
+        if (stay_d) |stay| {
+            if (best_d < self.improvement * stay) answer.jump = target;
+        } else answer.jump = target;
+        return answer;
+    }
+};
+
+test "units: a performance that is a unit's own opening finds that unit at every checkpoint" {
+    const fixture = @import("fixture");
+    const dsp = @import("dsp");
+    const gpa = std.testing.allocator;
+    var fx = try fixture.tiny.generate(gpa);
+    defer fx.deinit();
+    const loaded = try fx.collection();
+    const units = try UnitSelector.build(gpa, &loaded, dsp.bodyQueryVector);
+    defer gpa.free(units);
+    try std.testing.expect(units.len >= 2);
+    const sel: UnitSelector = .{ .units = units, .vectorFn = dsp.bodyQueryVector };
+
+    for (units) |u| {
+        const src = loaded.manifest.source(u.source_id).?;
+        for (unit_checkpoints) |hops| {
+            const elapsed: Sample = @as(Sample, hops) * t.body_hop;
+            var job: core.BodyJob = .{
+                .event_id = 1,
+                .attack_event = 1,
+                .onset = 1000,
+                .observation_end = 1000 + elapsed,
+                .due = 1000 + elapsed + 384,
+                .issued_at = 1000 + elapsed,
+                .continuation = null,
+                .len = @intCast(@min(elapsed, core.body_history)),
+                .samples = @splat(0),
+            };
+            const start: usize = @intCast(src.pcm_start + u.edge + elapsed - job.len);
+            for (job.samples[core.body_history - job.len ..], loaded.pcm[start..][0..job.len]) |*o, x| o.* = @as(f32, @floatFromInt(x)) / 32768.0;
+            const answer = sel.select(&job);
+            const cand = answer.candidate orelse continue; // a silent opening
+            // That unit, or an identical one (the fixture repeats hits).
+            try std.testing.expectEqual(@as(f32, 0), cand.retrieval_distance);
+            const unit_at = for (units) |w| {
+                if (w.source_id == cand.source_id and w.edge + elapsed == cand.source_sample) break true;
+            } else false;
+            try std.testing.expect(unit_at);
+        }
+    }
+    // Between checkpoints nothing is asked.
+    try std.testing.expectEqual(@as(?usize, null), UnitSelector.checkpointOf(3 * t.body_hop));
+}

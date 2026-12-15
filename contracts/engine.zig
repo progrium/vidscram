@@ -72,7 +72,24 @@ pub const Loaded = struct {
 
 pub const Preset = enum { percussion, speech, melody };
 
+/// How the engine picks what to play.
+pub const Mode = enum {
+    /// Re-match every 5 ms against any position in the collection; cut
+    /// when something closer turns up (the continuity knob prices cuts).
+    scramble,
+    /// Each hit picks a source unit (an indexed onset) and re-picks it
+    /// only at 5, 10, 25, 50 and 100 ms, comparing the performance since
+    /// its onset with each unit's opening of the same length. After
+    /// 100 ms the unit plays on. Longer stretches of the source survive.
+    units,
+    /// Replay only: the closest 10 ms of source for every 10 ms of input,
+    /// planned with the whole performance in view. It looks ahead, so it
+    /// cannot run live.
+    ideal,
+};
+
 pub const Settings = struct {
+    mode: Mode = .scramble,
     preset: Preset = .percussion,
     /// Continuity knob, scales cut cost (spec §6).
     continuity: f32 = 0.10,

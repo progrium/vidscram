@@ -14,6 +14,7 @@ const build_options = @import("build_options");
 const wav = @import("wav.zig");
 const collection_dir = @import("collection_dir.zig");
 const scripted = @import("scripted.zig");
+const ideal_mode = @import("ideal.zig");
 const Sample = c.Sample;
 const Status = c.run_report.Status;
 
@@ -319,9 +320,18 @@ pub fn replay(gpa: std.mem.Allocator, io: std.Io, opts: Options) !Outcome {
             break;
         };
     }
+    var engine = opts.engine;
+    if (opts.settings.mode == .ideal) {
+        // Planned frame by frame from the performance, then played by the
+        // scripted engine.
+        script.clearRetainingCapacity();
+        try script.appendSlice(a, try ideal_mode.plan(a, &loaded, input));
+        engine = .scripted;
+        try add(a, &checks, "ideal_mode", .pass, "--mode ideal: {d} events, one per 10 ms frame, played 10 ms later than the audio engine would", .{script.items.len});
+    }
     const ctx: c.engine.Context = .{ .collection = &loaded, .settings = opts.settings, .script = script.items };
 
-    switch (opts.engine) {
+    switch (engine) {
         .scripted => try runChecks(scripted.Engine, a, gpa, io, out, opts, &ctx, input, perf.len, &checks, &pcts, &misses, &evidence),
         .audio => if (has_audio_engine) {
             try runChecks(audio.Engine, a, gpa, io, out, opts, &ctx, input, perf.len, &checks, &pcts, &misses, &evidence);
