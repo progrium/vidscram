@@ -19,6 +19,8 @@ const usage =
     \\usage: hackz <command> [args]
     \\
     \\  index  <media-dir> --out <collection>             build a collection
+    \\           [--proxy 640x360] [--quality 5] [--no-video]
+    \\           media only for now: manifest, audio.pcm, frames.pack
     \\  replay <collection> <performance.wav> --out <run> [options]
     \\           --engine scripted|audio   (default: audio if available)
     \\           --script <events.jsonl>   render events for --engine scripted
@@ -149,7 +151,31 @@ fn run(cmd: Command, args: *Args, init: std.process.Init, out: *std.Io.Writer) !
             const dir = args.positional() orelse return error.Usage;
             return summarize(arena, init.io, try std.fs.path.join(arena, &.{ dir, "report.json" }), out);
         },
-        .index, .live => {
+        .index => {
+            const media = args.positional() orelse return error.Usage;
+            var out_dir: ?[]const u8 = null;
+            var opts: media_import.Options = .{};
+            while (args.flag()) |f| {
+                if (std.mem.eql(u8, f, "--out")) {
+                    out_dir = try args.value();
+                } else if (std.mem.eql(u8, f, "--proxy")) {
+                    const v = try args.value();
+                    const x = std.mem.indexOfScalar(u8, v, 'x') orelse return error.Usage;
+                    opts.proxy_width = std.fmt.parseInt(u32, v[0..x], 10) catch return error.Usage;
+                    opts.proxy_height = std.fmt.parseInt(u32, v[x + 1 ..], 10) catch return error.Usage;
+                } else if (std.mem.eql(u8, f, "--quality")) {
+                    opts.jpeg_quality = std.fmt.parseInt(u8, try args.value(), 10) catch return error.Usage;
+                } else if (std.mem.eql(u8, f, "--no-video")) {
+                    opts.video = false;
+                } else return error.Usage;
+            }
+            const sum = try media_import.importDir(init.gpa, init.io, media, out_dir orelse return error.Usage, opts);
+            try out.print("{d} sources, {d} samples ({d:.1} s), {d} proxy frames, frames.pack {d:.1} MB\n", .{
+                sum.sources, sum.pcm_samples, @as(f64, @floatFromInt(sum.pcm_samples)) / 48_000.0, sum.frames, @as(f64, @floatFromInt(sum.pack_bytes)) / 1e6,
+            });
+            try out.writeAll("fragments.jsonl is empty: descriptors come from the shared extractor (M3)\n");
+        },
+        .live => {
             try out.print("hackz {s}: not implemented yet\n", .{@tagName(cmd)});
             return 2;
         },

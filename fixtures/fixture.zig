@@ -10,6 +10,8 @@ const std = @import("std");
 pub const tiny = @import("tiny.zig");
 pub const golden = @import("golden.zig");
 pub const long = @import("long.zig");
+/// Pinned FFmpeg options for the .mkv containers (also read by build.zig).
+pub const ffmpeg = @import("ffmpeg.zig");
 
 test {
     std.testing.refAllDecls(@This());
