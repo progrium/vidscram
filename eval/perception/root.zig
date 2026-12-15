@@ -22,6 +22,7 @@ pub const baseline = @import("baseline.zig");
 pub const b1 = @import("b1.zig");
 pub const trials = @import("trials.zig");
 pub const preference = @import("preference.zig");
+pub const m2 = @import("m2.zig");
 pub const run = @import("run.zig");
 
 test {

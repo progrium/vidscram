@@ -6,9 +6,9 @@
 //!
 //!   attackVector / attackFeatures   3.5 ms attack prefix → 12-float vector
 //!                                   (plain L1 is the attack score)
-//!   body.analyze                    history ending now → body.Features and
-//!                                   the raw 32-float index vector
-//!   body.Stats.standardize          raw → L2 index vector
+//!   body.analyze                    history ending now → body.Features
+//!   bodyVector                      body.Features → 32-float index vector
+//!                                   (plain L1 approximates the body score)
 //!   score.attackScore / bodyScore   exact perceptual distances and costs
 //!   score.weights                   cue weights of an engine preset
 //!   score.levelPenalty              residual level term
@@ -35,6 +35,7 @@ pub const Scored = score.Scored;
 
 pub const attackFeatures = attack.attackFeatures;
 pub const attackVector = attack.attackVector;
+pub const bodyVector = body.indexVector;
 pub const attackScore = score.attackScore;
 pub const bodyScore = score.bodyScore;
 pub const levelPenalty = score.levelPenalty;

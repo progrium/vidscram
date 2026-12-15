@@ -130,9 +130,7 @@ const Matcher = struct {
             const end = on + c.types.body_hop * (self.bodies_sent + 1);
             if (delivered < end) break;
             self.bodies_sent += 1;
-            var raw: [c.types.body_dims]f32 = undefined;
-            const f = body.analyze(self.history.range(on, end).?, &raw);
-            const stats: body.Stats = .{};
+            const f = body.analyze(self.history.range(on, end).?, null);
             rec.emit(.{ .query = .{
                 .event_id = self.next_id,
                 .observation_end = end,
@@ -140,7 +138,7 @@ const Matcher = struct {
                 .deadline = end + c.types.body_hop,
                 .active_groups = .all,
                 .kind = .body,
-                .vector = stats.standardize(&raw, f.hasPitch()),
+                .vector = body.indexVector(&f),
             } });
             self.next_id += 1;
         }

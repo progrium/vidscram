@@ -1,5 +1,6 @@
 //! Body descriptor (spec §5, "Body similarity"): timbre, dynamics,
-//! texture and pitch of the sound so far, refreshed every 5 ms hop.
+//! texture and pitch of the sound so far, refreshed every 5 ms hop, and
+//! the 32-float body index vector built from them.
 //!
 //! `analyze` is a pure function of the history slice it is given, which
 //! must end at the observation end. It never reads ahead, keeps no state
@@ -250,10 +251,14 @@ fn pitch(x: []const f32) Pitch {
 /// delivered one. Only the last `history_max` samples are read. With less
 /// than one hop of history the result is inactive.
 ///
-/// When `raw` is given it also receives the unstandardized 32-value index
-/// vector (spec §4): 24 log-mel energies relative to total power, 6
-/// changes in grouped log-band energy over the last hop, periodicity and
-/// log2 pitch. Pass it through `Stats.standardize` before searching.
+/// The body index vector is `indexVector(&features)`.
+///
+/// When `raw` is given it also receives the log-mel vector that spec §4
+/// first proposed for the index: 24 log-mel energies relative to total
+/// power, 6 changes in grouped log-band energy over the last hop,
+/// periodicity and log2 pitch. M2 measured its shortlist recall at about
+/// 67%, so it is kept only as the evaluation baseline (standardize it
+/// with `Stats`). The live path passes null and skips its cost.
 pub fn analyze(history: []const f32, raw: ?*[c.types.body_dims]f32) Features {
     var f: Features = .{};
     if (raw) |v| @memset(v, 0);
@@ -363,8 +368,56 @@ pub fn analyze(history: []const f32, raw: ?*[c.types.body_dims]f32) Features {
     return f;
 }
 
-/// Frozen per-dimension statistics of a collection's raw body vectors
-/// (manifest "normalization statistics").
+/// Cue weights that scale the index vector. One index serves every
+/// preset; the exact scorer applies the preset's own weights when it
+/// reranks the shortlist. These values are a compromise chosen in M2 so
+/// that every preset's exhaustive winner is in the top 32 at least 95%
+/// of the time on the generated corpora (eval/perception/B1.md).
+pub const IndexWeights = struct {
+    timbre: f32,
+    dynamics: f32,
+    texture: f32,
+    pitch: f32,
+};
+
+pub const index_weights: IndexWeights = .{ .timbre = 0.37, .dynamics = 0.30, .texture = 0.30, .pitch = 0.06 };
+
+/// log2 pitch stored when no confident pitch exists: the middle of the
+/// search range, so a missing pitch is equally far from low and high.
+pub const index_missing_log2_pitch: f32 = 0.5 * (@log2(pitch_min_hz) + @log2(pitch_max_hz));
+
+/// The cue-weighted body index vector: the scorer's own cues, each scaled
+/// by its share of the perceptual distance, so that plain L1 (Manhattan)
+/// distance between two vectors approximates `score.bodyScore`. Needs no
+/// collection statistics.
+///
+///   0..19   ERB profile; the eight lowest bands are summed in pairs
+///   20      ERB centroid
+///   21..24  per-hop RMS, newest first
+///   25..28  per-hop high-band fraction, newest first
+///   29, 30  periodicity, flatness
+///   31      log2 pitch, or the mid-range value when there is none
+pub fn indexVector(f: *const Features) c.Vector {
+    return indexVectorWith(f, index_weights);
+}
+
+pub fn indexVectorWith(f: *const Features, w: IndexWeights) c.Vector {
+    var v: [c.types.body_dims]f32 = undefined;
+    const k_erb = w.timbre * 0.75 * 0.5;
+    for (0..4) |i| v[i] = k_erb * (f.erb[2 * i] + f.erb[2 * i + 1]);
+    for (f.erb[8..], v[4..20]) |x, *o| o.* = k_erb * x;
+    v[20] = w.timbre * 0.25 * f.centroid;
+    const k_dyn = w.dynamics / (2.0 * n_dyn);
+    for (f.rms, v[21..25]) |x, *o| o.* = k_dyn * x;
+    for (f.high, v[25..29]) |x, *o| o.* = k_dyn * x;
+    v[29] = w.texture * 0.5 * f.periodicity;
+    v[30] = w.texture * 0.5 * f.flatness;
+    v[31] = w.pitch * (if (f.hasPitch()) f.log2_pitch else index_missing_log2_pitch);
+    return .init(&v);
+}
+
+/// Per-dimension statistics of a collection's log-mel baseline vectors.
+/// The cue-weighted index vector does not need them.
 pub const Stats = extern struct {
     mean: [c.types.body_dims]f32 = @splat(0),
     inv_std: [c.types.body_dims]f32 = @splat(1),
@@ -523,4 +576,54 @@ test "raw vector deltas track a level change and stats standardize" {
     try std.testing.expectEqual(@as(u8, 32), v.len);
     try std.testing.expect(v.v[0] < 0);
     try std.testing.expectEqual(@as(f32, 0), v.v[31]);
+}
+
+test "index vector L1 follows the body score under the index weights" {
+    var x: [history_max]f32 = undefined;
+    var y: [history_max]f32 = undefined;
+    noise(&x, 0.3, 31);
+    noise(&y, 0.2, 32);
+    for (&y, 0..) |*s, i| s.* *= @exp(-@as(f32, @floatFromInt(i)) / 900.0);
+    // Darken y with a two-sample average so the timbres differ too.
+    var prev: f32 = 0;
+    for (&y) |*s| {
+        const cur = s.*;
+        s.* = 0.5 * (cur + prev);
+        prev = cur;
+    }
+    const a = analyze(&x, null);
+    const b = analyze(&y, null);
+    try std.testing.expect(!a.hasPitch() and !b.hasPitch());
+    const va = indexVector(&a);
+    const vb = indexVector(&b);
+    try std.testing.expectEqual(@as(u8, 32), va.len);
+    var l1: f32 = 0;
+    for (va.slice(), vb.slice()) |p, q| l1 += @abs(p - q);
+
+    // The same sum from the cue definitions (no pitch on either side).
+    const w = index_weights;
+    var erb: f32 = 0;
+    for (a.erb, b.erb) |p, q| erb += @abs(p - q);
+    var dyn: f32 = 0;
+    for (0..n_dyn) |j| dyn += @abs(a.rms[j] - b.rms[j]) + @abs(a.high[j] - b.high[j]);
+    const exact = w.timbre * (0.75 * 0.5 * erb + 0.25 * @abs(a.centroid - b.centroid)) +
+        w.dynamics * dyn / (2.0 * n_dyn) +
+        w.texture * 0.5 * (@abs(a.periodicity - b.periodicity) + @abs(a.flatness - b.flatness));
+    // Pairing the eight lowest bands can only shrink the timbre term.
+    try std.testing.expect(l1 <= exact + 1e-6);
+    try std.testing.expect(l1 > 0.8 * exact);
+    try std.testing.expectEqual(@as(f32, 0), blk: {
+        var d: f32 = 0;
+        for (va.slice(), indexVector(&a).slice()) |p, q| d += @abs(p - q);
+        break :blk d;
+    });
+}
+
+test "a missing pitch sits in the middle of the pitch range" {
+    var f: Features = .{};
+    try std.testing.expectApproxEqAbs(index_weights.pitch * index_missing_log2_pitch, indexVector(&f).v[31], 1e-6);
+    f.flags.pitch_observed = true;
+    f.periodicity = 0.9;
+    f.log2_pitch = 8.5;
+    try std.testing.expectApproxEqAbs(index_weights.pitch * 8.5, indexVector(&f).v[31], 1e-6);
 }
