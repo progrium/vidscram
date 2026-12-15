@@ -6,6 +6,8 @@
 //!   zig build fixtures             generate zig-out/fixtures/tiny
 //!   zig build fixtures-golden      rewrite fixtures/golden.zig
 //!   zig build bench                retrieval benchmarks
+//!   zig build check                E1 unattended check (ci/check.sh adds lane results)
+//!   zig build test-<module>        one module's tests
 //!
 //! The headless build links no Apple frameworks; the Core Audio adapter
 //! will be added behind a target check so Linux CI builds everything.
@@ -57,23 +59,37 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "Run all tests");
     for (lanes, mods) |lane, m| {
         const t = b.addTest(.{ .name = lane.name, .root_module = m });
-        test_step.dependOn(&b.addRunArtifact(t).step);
+        const r = b.addRunArtifact(t);
+        test_step.dependOn(&r.step);
+        b.step(b.fmt("test-{s}", .{lane.name}), b.fmt("Run {s} tests", .{lane.name})).dependOn(&r.step);
     }
 
     // hackz executable.
+    const commit = b.option([]const u8, "commit", "Commit recorded in run reports (default: unknown)") orelse "unknown";
     const options = b.addOptions();
     options.addOption([]const u8, "version", version);
+    options.addOption([]const u8, "commit", commit);
     const hackz_mod = b.createModule(.{
         .root_source_file = b.path("cmd/hackz/main.zig"),
         .target = target,
         .optimize = optimize,
     });
     hackz_mod.addOptions("build_options", options);
-    for ([_][]const u8{ "contracts", "audio", "clock", "dsp", "search", "media_import", "video" }) |dep|
+    for ([_][]const u8{ "contracts", "fixture", "audio", "clock", "dsp", "search", "media_import", "video" }) |dep|
         hackz_mod.addImport(dep, mods[indexOf(dep)]);
     const hackz = b.addExecutable(.{ .name = "hackz", .root_module = hackz_mod });
     b.installArtifact(hackz);
-    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "hackz", .root_module = hackz_mod })).step);
+    const hackz_tests = b.addRunArtifact(b.addTest(.{ .name = "hackz", .root_module = hackz_mod }));
+    test_step.dependOn(&hackz_tests.step);
+    b.step("test-hackz", "Run hackz tests (replay, check, seeded failures)").dependOn(&hackz_tests.step);
+
+    const check_step = b.step("check", "Regenerate fixtures, replay every engine, write zig-out/check/report.json");
+    const check_run = b.addRunArtifact(hackz);
+    check_run.setCwd(b.path("."));
+    check_run.addArgs(&.{ "check", "--out", "zig-out/check" });
+    check_run.addPassthruArgs();
+    check_run.has_side_effects = true;
+    check_step.dependOn(&check_run.step);
 
     const run_step = b.step("run", "Run hackz");
     const run = b.addRunArtifact(hackz);

@@ -88,4 +88,7 @@ pub const Settings = struct {
 pub const Context = struct {
     collection: *const Loaded,
     settings: Settings = .{},
+    /// Scripted selections for trace-driven replay (M4). Engines that make
+    /// their own decisions ignore it.
+    script: []const @import("render_event.zig").RenderEvent = &.{},
 };
