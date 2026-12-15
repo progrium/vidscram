@@ -547,3 +547,131 @@ test "Engine.init re-selects bodies when the collection carries real descriptors
         _ = try contracts.causality.expectCausal(audio.Engine, gpa, &ctx, input, cut, 0xC0FFEE);
     }
 }
+
+/// The tiny sources described the way the importer does.
+fn describedFragments(rig: *const a1.Rig) !std.ArrayList(contracts.Fragment) {
+    const dsp = @import("dsp");
+    var frags: std.ArrayList(contracts.Fragment) = .empty;
+    errdefer frags.deinit(gpa);
+    var base: i64 = 0;
+    for (rig.loaded.manifest.sources) |src| {
+        var d = try dsp.describeSourceI16(gpa, src.source_id, @splat(@intCast(src.source_id)), rig.loaded.sourcePcm(src));
+        defer d.deinit(gpa);
+        for (d.fragments) |f| {
+            var g = f;
+            g.features_ref += base;
+            try frags.append(gpa, g);
+        }
+        base += @intCast(d.features.len);
+    }
+    return frags;
+}
+
+const AttackRun = struct {
+    attack_queries: usize = 0,
+    attack_candidates: usize = 0,
+    on_time: usize = 0,
+    fallbacks: usize = 0,
+    stale: usize = 0,
+    /// Attacks whose start is the searched candidate of the same event.
+    matched: usize = 0,
+    /// Attacks whose start is one of the three residents.
+    resident: usize = 0,
+    stats: core.Stats = .{},
+};
+
+fn attackRun(handoff: ?u8) !AttackRun {
+    const rig = try a1.Rig.create(gpa);
+    defer rig.destroy(gpa);
+    var frags = try describedFragments(rig);
+    defer frags.deinit(gpa);
+    var loaded = rig.loaded;
+    loaded.fragments = frags.items;
+    const ctx: contracts.engine.Context = .{ .collection = &loaded, .settings = .{ .continuity = 0 } };
+
+    const input = try rig.fx.performance();
+    const output = try gpa.alloc(f32, input.len);
+    defer gpa.free(output);
+    var rec = try Recorder.init(gpa, contracts.causality.recorder_capacity(input.len));
+    defer rec.deinit(gpa);
+
+    var eng = try audio.Engine.init(gpa, &ctx);
+    defer eng.deinit(gpa);
+    if (handoff) |h| eng.opts.handoff = .{ .fixed = h };
+    var at: usize = 0;
+    while (at + 64 <= input.len) : (at += 64) {
+        rec.delivered_end = @intCast(at + 64);
+        eng.processBlock(@intCast(at), input[at..][0..64], output[at..][0..64], &rec);
+    }
+
+    var run: AttackRun = .{ .stats = eng.core.stats };
+    const items = rec.items();
+    for (items) |r| switch (r.payload) {
+        .query => |q| if (q.kind == .attack) {
+            try std.testing.expect(q.isWellFormed());
+            try std.testing.expectEqual(q.observation_end + (384 - 168), q.deadline);
+            run.attack_queries += 1;
+        },
+        .candidate => |c| if (c.kind == .attack) {
+            run.attack_candidates += 1;
+            // The candidate is an attack fragment of the collection.
+            var known = false;
+            for (frags.items) |f| {
+                if (f.kind == .attack and std.meta.eql(f.fragment_id, c.fragment_id) and f.source_id == c.source_id and f.source_sample == c.source_sample) known = true;
+            }
+            try std.testing.expect(known);
+        },
+        .render => |e| switch (e.transition) {
+            .attack => {
+                try std.testing.expectEqual(e.due_sample, e.actual_sample);
+                if (e.fallback == .none) run.on_time += 1;
+                if (e.fallback == .attack_deadline) run.fallbacks += 1;
+                for (items) |o| switch (o.payload) {
+                    .candidate => |c| if (c.kind == .attack and c.event_id == e.event_id and
+                        c.source_id == e.source_id and c.source_sample == e.source_cursor)
+                    {
+                        run.matched += 1;
+                        break;
+                    },
+                    else => {},
+                };
+                for (eng.bank.residents[0..eng.bank.count]) |res| {
+                    if (res.source_id == e.source_id and res.source_sample == e.source_cursor) {
+                        run.resident += 1;
+                        break;
+                    }
+                }
+            },
+            .dropped => if (e.fallback == .stale_event) {
+                run.stale += 1;
+            },
+            else => {},
+        },
+    };
+    return run;
+}
+
+test "attack search: each onset plays the nearest attack in the whole collection" {
+    const run = try attackRun(null);
+    try std.testing.expectEqual(@as(usize, 4), run.attack_queries);
+    try std.testing.expectEqual(@as(usize, 4), run.attack_candidates);
+    try std.testing.expectEqual(@as(usize, 4), run.on_time);
+    try std.testing.expectEqual(@as(usize, 4), run.matched);
+    try std.testing.expectEqual(@as(usize, 0), run.fallbacks);
+    try std.testing.expectEqual(@as(u64, 0), run.stats.boundary_reads);
+}
+
+test "attack search: a late result falls back to a resident and is dropped as stale" {
+    const run = try attackRun(6);
+    // The search still ran and was traced.
+    try std.testing.expectEqual(@as(usize, 4), run.attack_queries);
+    try std.testing.expectEqual(@as(usize, 4), run.attack_candidates);
+    // Every attack played a resident on its due sample, counted as fallback.
+    try std.testing.expectEqual(@as(usize, 0), run.on_time);
+    try std.testing.expectEqual(@as(usize, 4), run.fallbacks);
+    try std.testing.expectEqual(@as(usize, 4), run.resident);
+    try std.testing.expectEqual(@as(u64, 4), run.stats.fallbacks);
+    // The late results were discarded by event ID.
+    try std.testing.expectEqual(@as(u64, 4), run.stats.stale_decisions);
+    try std.testing.expect(run.stale >= 4);
+}

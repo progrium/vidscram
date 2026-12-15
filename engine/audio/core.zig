@@ -60,6 +60,16 @@ pub const Decision = struct {
     due: Sample,
     /// Index into the resident bank.
     resident: u8,
+    /// A position found by searching the attack index; plays instead of
+    /// the resident when set.
+    found: ?Found = null,
+
+    pub const Found = struct {
+        source_id: contracts.SourceId,
+        source_sample: Sample,
+        /// Peak magnitude of the 168 samples from the edge, linear.
+        peak: f32,
+    };
 };
 
 /// Longest input history a body job carries (dsp.body.history_max, 50 ms).
@@ -244,6 +254,7 @@ const Pending = struct {
     input_peak: f32 = 0,
     fallback: ?u8 = null,
     resident: u8 = 0,
+    found: ?Decision.Found = null,
 };
 
 const Voice = struct {
@@ -391,6 +402,7 @@ pub const Core = struct {
             std.debug.assert(p.state == .waiting and p.due >= block_start);
             p.state = .scheduled;
             p.resident = d.resident;
+            p.found = d.found;
             p.ready = block_start;
         }
     }
@@ -650,26 +662,46 @@ pub const Core = struct {
             } });
             return;
         };
+        // Where to play from: the searched position if the worker found
+        // one, else the resident (the worker's or the fallback).
         const res = bank.residents[index];
-        const gain = self.cfg.render.hitGain(p.input_peak, res.peak);
+        const gated = self.cfg.hold == .gate;
+        var start: struct { source_id: contracts.SourceId, cursor: Sample, pcm_index: usize, limit: Sample, boundary: bool, peak: f32 } = .{
+            .source_id = res.source_id,
+            .cursor = res.source_sample,
+            .pcm_index = res.pcm_index,
+            .limit = if (gated) res.to_source_end else res.len,
+            .boundary = gated or res.hits_boundary,
+            .peak = res.peak,
+        };
+        if (decided) if (p.found) |f| if (bank.source(f.source_id)) |src| {
+            if (f.source_sample >= 0 and f.source_sample + prefix_len <= src.len() and f.peak > 0) start = .{
+                .source_id = f.source_id,
+                .cursor = f.source_sample,
+                .pcm_index = @intCast(src.pcm_start + f.source_sample),
+                .limit = src.len() - f.source_sample,
+                .boundary = true,
+                .peak = f.peak,
+            };
+        };
+        const gain = self.cfg.render.hitGain(p.input_peak, start.peak);
 
         // The sounding voice moves to a fading slot.
         self.retire(self.cfg.render.release_len);
-        const gated = self.cfg.hold == .gate;
         self.voices[0] = .{
             .active = true,
             .event_id = p.event_id,
             .attack_event = p.event_id,
             .observation_end = p.observation_end,
             .ready = ready,
-            .source_id = res.source_id,
-            .pcm_index = res.pcm_index,
-            .start_cursor = res.source_sample,
-            .limit = if (gated) res.to_source_end else res.len,
-            .boundary = gated or res.hits_boundary,
+            .source_id = start.source_id,
+            .pcm_index = start.pcm_index,
+            .start_cursor = start.cursor,
+            .limit = start.limit,
+            .boundary = start.boundary,
             .ramp_len = self.cfg.render.ramp_len,
             .gain = gain,
-            .source_env = res.peak,
+            .source_env = start.peak,
         };
         if (decided) {
             self.stats.attacks_on_time += 1;
@@ -682,10 +714,10 @@ pub const Core = struct {
             .ready_sample = ready,
             .due_sample = p.due,
             .actual_sample = p.due,
-            .source_id = res.source_id,
+            .source_id = start.source_id,
             .transition = .attack,
             .fallback = if (decided) .none else .attack_deadline,
-            .source_cursor = res.source_sample,
+            .source_cursor = start.cursor,
             .gain = gain,
         } });
     }
