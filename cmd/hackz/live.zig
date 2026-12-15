@@ -121,6 +121,7 @@ fn caFail(out: *std.Io.Writer, what: []const u8, err: anyerror) !u8 {
     var buf: [128]u8 = undefined;
     try out.print("Core Audio failed while {s}: {s}", .{ what, @errorName(err) });
     if (err == error.CoreAudio) try out.print(" ({s})", .{ca.lastError(&buf)});
+    if (err == error.SampleRateMismatch) try out.print(": {s} runs at {d:.0} Hz and would not switch to 48000 Hz. Bluetooth headsets drop to 16-24 kHz while their microphone is in use; pick another --input (e.g. BuiltInMicrophoneDevice)", .{ ca.mismatch.device[0..ca.mismatch.len], ca.mismatch.rate });
     try out.writeAll("\n");
     return 1;
 }
@@ -694,6 +695,7 @@ const Raw = struct {
     safety_frames: [2]u32 = .{ 0, 0 },
     io_frames_min: u32 = 0,
     io_frames_max: u32 = 0,
+    effective_output_rate: f64 = 0,
     estimated_latency_ms: ?f64 = null,
     mean_ring_fill_frames: f64 = 0,
     callbacks: u64,
@@ -703,6 +705,9 @@ const Raw = struct {
     io_cycle_ns: ?live.Percentiles = null,
     overloads: u64,
     discontinuities: u64 = 0,
+    startup_discontinuities: u64 = 0,
+    startup_flushed_samples: u64 = 0,
+    drift_ppm: f64 = 0,
     starved_blocks: u64 = 0,
     drift_dropped_samples: u64 = 0,
     ring_overflow_samples: u64 = 0,
@@ -847,27 +852,38 @@ fn report(a: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, dir_path: []const u
             raw.io_cycles = s.counters.io_cycles.load(.monotonic);
             raw.io_cycle_ns = io_p;
             raw.discontinuities = s.counters.discontinuities.load(.monotonic);
+            raw.startup_discontinuities = s.counters.startup_discontinuities.load(.monotonic);
+            raw.startup_flushed_samples = s.counters.startup_flushed.load(.monotonic);
             raw.starved_blocks = s.counters.starved_blocks.load(.monotonic);
             raw.drift_dropped_samples = s.counters.drift_dropped.load(.monotonic);
             raw.ring_overflow_samples = s.counters.ring_overflow.load(.monotonic);
             raw.mean_ring_fill_frames = s.meanRingFill();
+            if (raw.callbacks > 0) raw.drift_ppm = 1e6 * @as(f64, @floatFromInt(raw.drift_dropped_samples)) / @as(f64, @floatFromInt(raw.callbacks * c.block_frames));
             const est_ms = s.roundTripFrames(@intCast(c.schedule_offset)) / 48.0;
             raw.estimated_latency_ms = est_ms;
             try pcts.append(a, try pct(a, "io_cycle_wall_ns", .wall, io_p));
 
-            const rate_ok = s.input.rate == 48_000 and s.output.rate == 48_000;
+            // The rate the output actually ran at, by the wall clock: a
+            // device can report 48 kHz and still cycle slower.
+            const effective = @as(f64, @floatFromInt(raw.io_cycles * raw.io_frames_max)) / x.ran_s;
+            raw.effective_output_rate = effective;
+            const rate_ok = s.input.rate == 48_000 and s.output.rate == 48_000 and @abs(effective - 48_000) < 480;
             const buf_ok = s.input.buffer_frames == x.opts.buffer and s.output.buffer_frames == x.opts.buffer and raw.io_frames_max == x.opts.buffer;
-            try add(a, &checks, "device", if (rate_ok and buf_ok) .pass else .fail, "in: {s} ({s}) {d:.0} Hz buffer {d}; out: {s} ({s}) {d:.0} Hz buffer {d}; I/O cycles of {d}-{d} frames; {s}", .{
-                s.input.device.name(),  s.input.device.transportName(),  s.input.rate,                              s.input.buffer_frames,
-                s.output.device.name(), s.output.device.transportName(), s.output.rate,                             s.output.buffer_frames,
-                raw.io_frames_min,      raw.io_frames_max,               if (s.duplex) "duplex" else "two devices",
+            try add(a, &checks, "device", if (rate_ok and buf_ok) .pass else .fail, "in: {s} ({s}) {d:.0} Hz buffer {d}; out: {s} ({s}) {d:.0} Hz buffer {d}; I/O cycles of {d}-{d} frames at {d:.0} Hz by the wall clock; {s}", .{
+                s.input.device.name(),  s.input.device.transportName(),  s.input.rate,  s.input.buffer_frames,
+                s.output.device.name(), s.output.device.transportName(), s.output.rate, s.output.buffer_frames,
+                raw.io_frames_min,      raw.io_frames_max,               effective,     if (s.duplex) "duplex" else "two devices",
             });
             const bt = s.input.device.isBluetooth() or s.output.device.isBluetooth();
             try add(a, &checks, "live_latency_estimate_below_15ms", if (bt or est_ms > 15) .fail else .pass, "estimate {d:.2} ms = input path {d} + input buffer {d} + schedule {d} + output buffer {d} + output path {d} frames + ring {d:.1} (device-reported; not a measurement, see analog_latency_p95_15ms){s}", .{
                 est_ms, s.input.pathFrames(), s.input.buffer_frames, c.schedule_offset, s.output.buffer_frames, s.output.pathFrames(), s.meanRingFill(), if (bt) "; Bluetooth in the path" else "",
             });
+            for ([_]struct { []const u8, *const ca.Side }{ .{ "input", &s.input }, .{ "output", &s.output } }) |side| {
+                const ms = @as(f64, @floatFromInt(side[1].pathFrames())) / 48.0;
+                if (ms > 5) try add(a, &checks, "latency_hint", .unverified, "the {s} device ({s}) alone reports {d:.1} ms of latency; pick a lower-latency device (a USB audio interface or wired headphones) to reach 15 ms", .{ side[0], side[1].device.name(), ms });
+            }
             const losses = raw.discontinuities + raw.starved_blocks + raw.ring_overflow_samples;
-            try add(a, &checks, "device_stream_continuity", if (losses == 0) .pass else .fail, "{d} timestamp discontinuities, {d} engine blocks starved of input, {d} input samples lost to a full ring, {d} trimmed for clock drift (two devices only), mean ring fill {d:.1} frames", .{ raw.discontinuities, raw.starved_blocks, raw.ring_overflow_samples, raw.drift_dropped_samples, raw.mean_ring_fill_frames });
+            try add(a, &checks, "device_stream_continuity", if (losses == 0) .pass else .fail, "{d} timestamp discontinuities, {d} engine blocks starved of input, {d} input samples lost to a full ring, {d} trimmed for clock drift ({d:.0} ppm; two devices only), mean ring fill {d:.1} frames; at start-up {d} timestamp skips and {d} backlog samples dropped", .{ raw.discontinuities, raw.starved_blocks, raw.ring_overflow_samples, raw.drift_dropped_samples, raw.drift_ppm, raw.mean_ring_fill_frames, raw.startup_discontinuities, raw.startup_flushed_samples });
         },
     }
 

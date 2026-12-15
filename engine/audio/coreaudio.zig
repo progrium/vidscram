@@ -120,7 +120,10 @@ const Api = struct {
 var api_storage: Api = undefined;
 var api_loaded = false;
 
-pub const Error = error{ Unsupported, FrameworkMissing, CoreAudio, NoSuchDevice, NoInputChannels, NoOutputChannels, UnsupportedFormat, InputChannelOutOfRange };
+pub const Error = error{ Unsupported, FrameworkMissing, CoreAudio, NoSuchDevice, NoInputChannels, NoOutputChannels, UnsupportedFormat, InputChannelOutOfRange, SampleRateMismatch };
+
+/// The side and rate of the last SampleRateMismatch.
+pub var mismatch: struct { device: [128]u8 = @splat(0), len: usize = 0, rate: f64 = 0 } = .{};
 
 /// Status of the last failed Core Audio call, for error messages.
 pub var last_status: OSStatus = 0;
@@ -412,12 +415,20 @@ fn Fifo(comptime cap: usize) type {
     };
 }
 
+/// Output cycles during which timestamp skips are start-up, not loss.
+pub const settle_cycles = 100;
+
 pub const Counters = struct {
     /// Device overload notifications ('over'): the HAL missed an I/O
     /// cycle. These are the underruns of testkit/live.md.
     overloads: std.atomic.Value(u64) = .init(0),
-    /// I/O cycles whose sample time did not follow the previous one.
+    /// I/O cycles whose sample time did not follow the previous one,
+    /// after the first `settle_cycles`.
     discontinuities: std.atomic.Value(u64) = .init(0),
+    startup_discontinuities: std.atomic.Value(u64) = .init(0),
+    /// Input discarded when the output started (two devices): the backlog
+    /// from the output device's start-up time.
+    startup_flushed: std.atomic.Value(u64) = .init(0),
     /// Engine blocks that found too little input and ran on silence.
     starved_blocks: std.atomic.Value(u64) = .init(0),
     /// Input samples discarded to keep the two-device ring short.
@@ -470,6 +481,16 @@ pub const Session = struct {
             if (firstStream(opts.output.id, scope_output)) |s| o.stream_latency = getValue(u32, s, sel.latency, scope_global) catch 0;
             break :blk o;
         } else try configure(rt.io, opts.output, scope_output, opts);
+        // The engine is 48 kHz throughout; a device that will not switch
+        // (Bluetooth headsets in call mode run 16 or 24 kHz) would play
+        // everything at the wrong speed, so refuse to start.
+        for ([_]*const Side{ &input, &output }) |side| if (side.rate != opts.sample_rate) {
+            const n = side.device.name();
+            mismatch.len = @min(n.len, mismatch.device.len);
+            @memcpy(mismatch.device[0..mismatch.len], n[0..mismatch.len]);
+            mismatch.rate = side.rate;
+            return error.SampleRateMismatch;
+        };
         const s = gpa.create(Session) catch return error.CoreAudio;
         s.* = .{ .rt = rt, .opts = opts, .input = input, .output = output, .duplex = duplex };
         return s;
@@ -545,7 +566,11 @@ pub const Session = struct {
 
     fn noteTime(s: *Session, next: *f64, ts: *const TimeStamp, frames: u32) void {
         if (ts.flags & TimeStamp.sample_time_valid == 0) return;
-        if (next.* >= 0 and @abs(ts.sample_time - next.*) >= 1) _ = s.counters.discontinuities.fetchAdd(1, .monotonic);
+        if (next.* >= 0 and @abs(ts.sample_time - next.*) >= 1) {
+            // Devices settle in their first cycles; only later skips count.
+            const c = if (s.counters.io_cycles.load(.monotonic) < settle_cycles) &s.counters.startup_discontinuities else &s.counters.discontinuities;
+            _ = c.fetchAdd(1, .monotonic);
+        }
         next.* = ts.sample_time + @as(f64, @floatFromInt(frames));
     }
 
@@ -584,6 +609,13 @@ pub const Session = struct {
                 // Wait for one input buffer before the engine starts.
                 if (fill < frames) return silence(list);
                 s.primed = true;
+                // Input that piled up while the output device was still
+                // starting is latency, not signal: keep one buffer of it.
+                const keep = @as(usize, frames) + block;
+                if (fill > keep) {
+                    _ = s.counters.startup_flushed.fetchAdd(fill - keep, .monotonic);
+                    while (fill > keep) : (fill -= 1) _ = s.in_ring.pop();
+                }
             }
             // Two free-running clocks: trim the ring when it grows past
             // two buffers and two blocks so latency cannot creep up.
