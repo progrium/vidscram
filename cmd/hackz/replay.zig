@@ -332,7 +332,7 @@ pub fn replay(gpa: std.mem.Allocator, io: std.Io, opts: Options) !Outcome {
     return finish(a, io, out, opts, &checks, &pcts, misses, &inputs, &evidence);
 }
 
-fn borrowProxies(a: std.mem.Allocator, io: std.Io, loaded: *c.engine.Loaded, donor_dir: []const u8) !usize {
+pub fn borrowProxies(a: std.mem.Allocator, io: std.Io, loaded: *c.engine.Loaded, donor_dir: []const u8) !usize {
     const donor = try collection_dir.load(a, io, donor_dir);
     const sources = try a.dupe(c.Source, loaded.manifest.sources);
     var n: usize = 0;

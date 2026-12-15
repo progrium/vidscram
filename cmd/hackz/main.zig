@@ -14,6 +14,7 @@ pub const check = @import("check.zig");
 pub const wav = @import("wav.zig");
 pub const scripted = @import("scripted.zig");
 pub const collection_dir = @import("collection_dir.zig");
+pub const live = @import("live.zig");
 
 const usage =
     \\usage: hackz <command> [args]
@@ -33,7 +34,7 @@ const usage =
     \\  check  [--out <dir>] [--lanes <lanes.json>] [--inject ...] [--bless]
     \\           regenerate fixtures, replay every engine, write one report
     \\  report <run-dir>                                  summarize report.json
-    \\  live   <collection> [--buffer 64]                 macOS only
+++ live.usage ++
     \\  version
     \\
     \\Exit status: 0 no failures (unverified checks allowed), 1 a check
@@ -190,8 +191,56 @@ fn run(cmd: Command, args: *Args, init: std.process.Init, out: *std.Io.Writer) !
             try out.print("{d} attack and {d} body fragments, {d} perception records\n", .{ sum.attack_fragments, sum.body_fragments, sum.feature_records });
         },
         .live => {
-            try out.print("hackz {s}: not implemented yet\n", .{@tagName(cmd)});
-            return 2;
+            var opts: live.Options = .{};
+            if (args.positional()) |dir| opts.collection_dir = dir;
+            while (args.flag()) |f| {
+                if (std.mem.eql(u8, f, "--list-devices")) {
+                    opts.list_devices = true;
+                } else if (std.mem.eql(u8, f, "--out")) {
+                    opts.out_dir = try args.value();
+                } else if (std.mem.eql(u8, f, "--device")) {
+                    opts.device = std.meta.stringToEnum(live.DeviceKind, try args.value()) orelse return error.Usage;
+                } else if (std.mem.eql(u8, f, "--input")) {
+                    opts.input = try args.value();
+                } else if (std.mem.eql(u8, f, "--output")) {
+                    opts.output = try args.value();
+                } else if (std.mem.eql(u8, f, "--input-channel")) {
+                    opts.input_channel = std.fmt.parseInt(u32, try args.value(), 10) catch return error.Usage;
+                } else if (std.mem.eql(u8, f, "--buffer")) {
+                    opts.buffer = std.fmt.parseInt(u32, try args.value(), 10) catch return error.Usage;
+                } else if (std.mem.eql(u8, f, "--duration")) {
+                    opts.duration = std.fmt.parseFloat(f64, try args.value()) catch return error.Usage;
+                } else if (std.mem.eql(u8, f, "--stress")) {
+                    opts.stress = std.meta.stringToEnum(live.Stress, try args.value()) orelse return error.Usage;
+                } else if (std.mem.eql(u8, f, "--input-file")) {
+                    opts.input_file = try args.value();
+                } else if (std.mem.eql(u8, f, "--proxies")) {
+                    opts.proxies = try args.value();
+                } else if (std.mem.eql(u8, f, "--stall-video")) {
+                    const v = try args.value();
+                    const colon = std.mem.indexOfScalar(u8, v, ':') orelse return error.Usage;
+                    opts.stall_video = .{
+                        .at = std.fmt.parseFloat(f64, v[0..colon]) catch return error.Usage,
+                        .len = std.fmt.parseFloat(f64, v[colon + 1 ..]) catch return error.Usage,
+                    };
+                } else if (std.mem.eql(u8, f, "--no-video")) {
+                    opts.video = false;
+                } else if (std.mem.eql(u8, f, "--no-record")) {
+                    opts.record = false;
+                } else if (std.mem.eql(u8, f, "--status-every")) {
+                    opts.status_every = std.fmt.parseFloat(f64, try args.value()) catch return error.Usage;
+                } else if (std.mem.eql(u8, f, "--gate")) {
+                    opts.settings.gate_threshold = std.fmt.parseFloat(f32, try args.value()) catch return error.Usage;
+                } else if (std.mem.eql(u8, f, "--gain")) {
+                    opts.settings.output_gain = std.fmt.parseFloat(f32, try args.value()) catch return error.Usage;
+                } else if (std.mem.eql(u8, f, "--continuity")) {
+                    opts.settings.continuity = std.fmt.parseFloat(f32, try args.value()) catch return error.Usage;
+                } else if (std.mem.eql(u8, f, "--preset")) {
+                    opts.settings.preset = std.meta.stringToEnum(contracts.engine.Preset, try args.value()) orelse return error.Usage;
+                } else return error.Usage;
+            }
+            if (!opts.list_devices and opts.collection_dir.len == 0) return error.Usage;
+            return live.run(init.gpa, init.io, opts, out);
         },
     }
     return 0;

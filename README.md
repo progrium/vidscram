@@ -2,7 +2,7 @@
 
 A low-latency audiovisual sampling instrument. Beatbox or speak into a microphone and hear, and see, matching fragments of a video collection. Everything lives in one Zig application, `hackz`.
 
-Status: **replay-tested headless instrument (M5)**. `hackz index` builds a collection, and `hackz replay` plays a WAV performance through the real engine with video. A ten-minute generated replay passes every runnable check: [reports/m5-generated/M5.md](reports/m5-generated/M5.md). Live mode (`hackz live`, Core Audio, M6), physical measurements and listener tests are not done yet and are marked unverified. See [testkit/](testkit/README.md).
+Status: **replay-tested headless instrument (M5)**. `hackz index` builds a collection, and `hackz replay` plays a WAV performance through the real engine with video. A ten-minute generated replay passes every runnable check: [reports/m5-generated/M5.md](reports/m5-generated/M5.md). Live mode (`hackz live`, Core Audio, M6) is built and cross-compiled for Apple Silicon but has not run on a Mac yet; it reports its own timing, underruns and latency estimate on exit ([testkit/live.md](testkit/live.md)). Physical measurements and listener tests are not done yet and are marked unverified. See [testkit/](testkit/README.md).
 
 ## Build
 
@@ -17,6 +17,9 @@ ci/check.sh                    # E1: every lane's suite + hackz check → zig-ou
 zig build fixtures-long        # ten-minute corpus (~115 MB) for the M5 replay
 ./zig-out/bin/hackz replay zig-out/fixtures/long/collection zig-out/fixtures/long/performance.wav \
     --out runs/long --truth zig-out/fixtures/long/truth.jsonl
+./zig-out/bin/hackz live --list-devices            # macOS: audio devices
+./zig-out/bin/hackz live <collection> --duration 60 # macOS: mic in, headphones out, video window
+ci/live-fake.sh                # live mode's threads and report on a fake device (any OS)
 ```
 
 `hackz check` and `hackz replay` write a `report.json` whose checks are `pass`, `fail` or `unverified`. Hardware and listener checks stay unverified until run with the [test kit](testkit/README.md).
@@ -31,9 +34,9 @@ zig build fixtures-long        # ten-minute corpus (~115 MB) for the M5 replay
 | `ci/`, `.github/` | E | Pinned toolchain and Linux CI |
 | `reports/` | E | Kept run reports and golden replay hashes (`reports/golden`, refresh with `hackz check --bless`) |
 | `testkit/` | E | Procedures for live, physical and listener checks |
-| `engine/audio/`, `engine/clock/` | A · Audio | Fake duplex device, trigger, scheduler, renderer |
+| `engine/audio/`, `engine/clock/` | A · Audio | Fake duplex device, trigger, scheduler, renderer, live runtime and Core Audio adapter |
 | `engine/dsp/`, `eval/perception/` | B · Perception | Causal descriptors and perceptual scorer |
 | `engine/search/`, `bench/search/` | C · Retrieval | Vector search and benchmarks |
-| `tools/import/`, `media/video/` | D · Media | Importer and trace-driven video |
+| `tools/import/`, `media/video/` | D · Media | Importer, trace-driven video, live frame follower and macOS window |
 
 Each lane edits only its own paths. Each lane directory is a module whose root is `root.zig` (`main.zig` for bench). `build.zig` wires the imports. Lanes import shared types only from `contracts` and test data from `fixture`. Contract changes go through E.
