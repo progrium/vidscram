@@ -18,8 +18,9 @@
 //! abandon a block once partial sums exceed the k-th distance, and check
 //! the deadline every `deadline_check_rows` rows.
 //!
-//! Metric: L1 for attacks, L2 for bodies (spec §4). Bodies are ranked by
-//! squared L2 and `retrieval_distance` is its square root. Ties break by
+//! Metric: L1 in both index spaces (contracts/SCHEMA.md "Index vectors").
+//! Squared L2 remains available through `Request.metric` for experiments;
+//! it ranks by squared L2 and reports the square root. Ties break by
 //! fragment ID, so the ranking is a total order (candidate.rank).
 //!
 //! Neither kernel allocates, locks or does I/O, so both may run on the
@@ -73,7 +74,7 @@ pub const Metric = enum { l1, l2sq };
 pub fn metricOf(kind: c.Kind) Metric {
     return switch (kind) {
         .attack => .l1,
-        .body => .l2sq,
+        .body => .l1,
     };
 }
 
@@ -90,6 +91,9 @@ pub const Request = struct {
     k: usize,
     deadline: Deadline = .none,
     precision: Precision = .f16_rerank,
+    /// Override the kind's metric (L1 for both kinds, SCHEMA.md). For
+    /// retrieval-feature experiments; leave null in the engine.
+    metric: ?Metric = null,
 };
 
 pub const Error = error{ WrongDims, BadK };
@@ -183,9 +187,14 @@ pub fn reportedDistance(kind: c.Kind, a: []const f32, b: []const f32) f32 {
 pub fn search(index: *const Index, req: Request, out: []c.Candidate) Error!Result {
     try check(index, req, out);
     const half = req.precision == .f16_rerank and index.half_ok;
+    const metric = req.metric orelse metricOf(index.kind);
     return switch (index.kind) {
-        .attack => if (half) scanHalf(c.types.attack_dims, .l1, index, req, out) else scanBlocked(c.types.attack_dims, .l1, f32, index.vectors, index, req, req.k, out),
-        .body => if (half) scanHalf(c.types.body_dims, .l2sq, index, req, out) else scanBlocked(c.types.body_dims, .l2sq, f32, index.vectors, index, req, req.k, out),
+        inline else => |kind| switch (metric) {
+            inline else => |m| if (half)
+                scanHalf(kind.dims(), m, index, req, out)
+            else
+                scanBlocked(kind.dims(), m, f32, index.vectors, index, req, req.k, out),
+        },
     };
 }
 
