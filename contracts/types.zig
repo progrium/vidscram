@@ -39,7 +39,8 @@ pub const Sample = i64;
 pub const SourceId = u32;
 pub const EventId = u64;
 
-/// Index space a vector lives in. Each kind has its own search space.
+/// Index space a vector lives in. Each kind has its own search space;
+/// both use L1 distance (contract change after M2, see SCHEMA.md).
 pub const Kind = enum(u8) {
     attack = 0,
     body = 1,

@@ -10,6 +10,8 @@
 //!   zig build d1                   D1 video spike (media lane), writes zig-out/d1
 //!   zig build check                E1 unattended check (ci/check.sh adds lane results)
 //!   zig build test-<module>        one module's tests
+//!   zig build b1 -- --out <dir>    perception spike B1
+//!   zig build spike-a1             audio spike A1
 //!
 //! The headless build links no Apple frameworks; the Core Audio adapter
 //! will be added behind a target check so Linux CI builds everything.
@@ -162,21 +164,24 @@ pub fn build(b: *std.Build) void {
     update.addCopyFileToSource(golden_out, "fixtures/golden.zig");
     golden_step.dependOn(&update.step);
 
-    // D1 spike (media lane): numbered footage → import → video player.
-    const d1_mod = b.createModule(.{
-        .root_source_file = b.path("media/video/d1/main.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
-    for ([_][]const u8{ "contracts", "video", "media_import" }) |dep| d1_mod.addImport(dep, mods[indexOf(dep)]);
-    const d1 = b.addExecutable(.{ .name = "d1", .root_module = d1_mod });
-    b.getInstallStep().dependOn(&d1.step);
-    const d1_step = b.step("d1", "D1 spike: ten minutes of numbered footage through import and the video player (use -Doptimize=ReleaseFast)");
-    const d1_run = b.addRunArtifact(d1);
-    d1_run.setCwd(b.path("."));
-    d1_run.addPassthruArgs();
-    d1_run.has_side_effects = true;
-    d1_step.dependOn(&d1_run.step);
+    // Lane experiment runners.
+    const runners = [_]struct { step: []const u8, desc: []const u8, path: []const u8, deps: []const []const u8 }{
+        .{ .step = "b1", .desc = "Run spike B1 (pass args after --, e.g. -- --out zig-out/b1)", .path = "eval/perception/main.zig", .deps = &.{ "contracts", "fixture", "dsp" } },
+        .{ .step = "d1", .desc = "Run spike D1: numbered footage through import and the video player (use -Doptimize=ReleaseFast; pass -- --minutes N --out DIR)", .path = "media/video/d1/main.zig", .deps = &.{ "contracts", "video", "media_import" } },
+        .{ .step = "spike-a1", .desc = "Run spike A1 (pass -- <out-dir> [wall-seconds])", .path = "engine/audio/spike_a1.zig", .deps = &.{ "contracts", "fixture", "clock", "dsp", "search" } },
+    };
+    for (runners) |r| {
+        const m = b.createModule(.{ .root_source_file = b.path(r.path), .target = target, .optimize = optimize });
+        for (r.deps) |dep| m.addImport(dep, mods[indexOf(dep)]);
+        const exe = b.addExecutable(.{ .name = r.step, .root_module = m });
+        const run_exe = b.addRunArtifact(exe);
+        run_exe.setCwd(b.path("."));
+        run_exe.addPassthruArgs();
+        run_exe.has_side_effects = true;
+        // D1 is too slow for CI; compile it with every build instead.
+        if (std.mem.eql(u8, r.step, "d1")) b.getInstallStep().dependOn(&exe.step);
+        b.step(r.step, r.desc).dependOn(&run_exe.step);
+    }
 
     // Benchmarks.
     const bench_mod = b.createModule(.{
@@ -184,7 +189,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    for ([_][]const u8{ "contracts", "search", "fixture" }) |dep| bench_mod.addImport(dep, mods[indexOf(dep)]);
+    for ([_][]const u8{ "contracts", "search", "fixture", "dsp" }) |dep| bench_mod.addImport(dep, mods[indexOf(dep)]);
     const bench = b.addExecutable(.{ .name = "bench-search", .root_module = bench_mod });
     const bench_step = b.step("bench", "Run benchmarks (use -Doptimize=ReleaseFast)");
     bench_step.dependOn(&b.addRunArtifact(bench).step);
