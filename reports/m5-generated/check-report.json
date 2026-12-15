@@ -1,0 +1,222 @@
+{
+  "version": 1,
+  "commit": "8baa252",
+  "machine": {
+    "os": "linux",
+    "arch": "x86_64",
+    "cpu": "graniterapids",
+    "zig_version": "0.17.1"
+  },
+  "mode": "fixtures",
+  "seed": 6650210391987060737,
+  "inputs": [],
+  "percentiles": [],
+  "misses": {
+    "late_attacks": 0,
+    "late_bodies": 0,
+    "fallbacks": 0,
+    "underruns": 0,
+    "frame_misses": 0
+  },
+  "evidence": [
+    "zig-out/check/scripted/report.json",
+    "zig-out/check/audio/report.json"
+  ],
+  "checks": [
+    {
+      "name": "scripted/collection",
+      "status": "pass",
+      "detail": "2 sources, 96000 samples, 153 fragments"
+    },
+    {
+      "name": "scripted/determinism",
+      "status": "pass",
+      "detail": "trace sha256:d93dff852ffc79e0589f84e1196d8beb99717750c5cb1af2f2cb7d5673257b20, output sha256:71299e302571d2dc397ade6590e98c85a25364bd21541200d28e4afd02d3aca6"
+    },
+    {
+      "name": "scripted/causality",
+      "status": "pass",
+      "detail": "7 cuts, 31 records identical with the future replaced by noise"
+    },
+    {
+      "name": "scripted/stale_decisions_never_play",
+      "status": "pass",
+      "detail": "0 late decisions played without a fallback"
+    },
+    {
+      "name": "scripted/attack_placement_exact",
+      "status": "pass",
+      "detail": "0 of 4 attacks off their due sample"
+    },
+    {
+      "name": "scripted/source_boundaries",
+      "status": "pass",
+      "detail": "0 cursors outside their source; 0 renderer reads past pcm_end"
+    },
+    {
+      "name": "scripted/no_dry_leakage",
+      "status": "pass",
+      "detail": "peak 0 with a silent collection"
+    },
+    {
+      "name": "scripted/video_cursor",
+      "status": "pass",
+      "detail": "7 played events resolve to a proxy frame; 7 verified by barcode (trace level)"
+    },
+    {
+      "name": "scripted/video_preview",
+      "status": "pass",
+      "detail": "66 refreshes, 19 shown, 0 held, 2 obsolete dropped; identity 51 checked, 0 mismatched; mp4 written"
+    },
+    {
+      "name": "scripted/expected_onsets",
+      "status": "pass",
+      "detail": "4 of 4 expected hits played within 48 samples of onset + 384 (largest error 0)"
+    },
+    {
+      "name": "scripted/golden_hashes",
+      "status": "pass",
+      "detail": "trace sha256:d93dff852ffc79e0589f84e1196d8beb99717750c5cb1af2f2cb7d5673257b20 output sha256:71299e302571d2dc397ade6590e98c85a25364bd21541200d28e4afd02d3aca6 vs reports/golden/tiny-scripted.json"
+    },
+    {
+      "name": "scripted/body_recovery_95pct",
+      "status": "unverified",
+      "detail": "needs a performance stitched from the collection (--truth, fixtures-long)"
+    },
+    {
+      "name": "audio/collection",
+      "status": "pass",
+      "detail": "2 sources, 96000 samples, 153 fragments"
+    },
+    {
+      "name": "audio/determinism",
+      "status": "pass",
+      "detail": "trace sha256:1da7b598f3dbd6d1a7e613fb10356749f8160efd9d368f27918e102fdc30af14, output sha256:ede91c75329c5f0d60b9cef18c2b6f589fb6df2948e8bc17533ff9d79906af60"
+    },
+    {
+      "name": "audio/causality",
+      "status": "pass",
+      "detail": "7 cuts, 73 records identical with the future replaced by noise"
+    },
+    {
+      "name": "audio/stale_decisions_never_play",
+      "status": "pass",
+      "detail": "0 late decisions played without a fallback"
+    },
+    {
+      "name": "audio/attack_placement_exact",
+      "status": "pass",
+      "detail": "0 of 4 attacks off their due sample"
+    },
+    {
+      "name": "audio/source_boundaries",
+      "status": "pass",
+      "detail": "0 cursors outside their source; 0 renderer reads past pcm_end"
+    },
+    {
+      "name": "audio/no_dry_leakage",
+      "status": "pass",
+      "detail": "peak 0 with a silent collection"
+    },
+    {
+      "name": "audio/video_cursor",
+      "status": "pass",
+      "detail": "8 played events resolve to a proxy frame; 8 verified by barcode (trace level)"
+    },
+    {
+      "name": "audio/video_preview",
+      "status": "pass",
+      "detail": "66 refreshes, 15 shown, 0 held, 0 obsolete dropped; identity 54 checked, 0 mismatched; mp4 written"
+    },
+    {
+      "name": "audio/expected_onsets",
+      "status": "pass",
+      "detail": "4 of 4 expected hits played within 48 samples of onset + 384 (largest error 4)"
+    },
+    {
+      "name": "audio/golden_hashes",
+      "status": "pass",
+      "detail": "trace sha256:1da7b598f3dbd6d1a7e613fb10356749f8160efd9d368f27918e102fdc30af14 output sha256:ede91c75329c5f0d60b9cef18c2b6f589fb6df2948e8bc17533ff9d79906af60 vs reports/golden/tiny-audio.json"
+    },
+    {
+      "name": "audio/body_recovery_95pct",
+      "status": "unverified",
+      "detail": "needs a performance stitched from the collection (--truth, fixtures-long)"
+    },
+    {
+      "name": "lane/contracts",
+      "status": "pass",
+      "detail": "zig-out/check/logs/test-contracts.log"
+    },
+    {
+      "name": "lane/fixture",
+      "status": "pass",
+      "detail": "zig-out/check/logs/test-fixture.log"
+    },
+    {
+      "name": "lane/clock",
+      "status": "pass",
+      "detail": "zig-out/check/logs/test-clock.log"
+    },
+    {
+      "name": "lane/dsp",
+      "status": "pass",
+      "detail": "zig-out/check/logs/test-dsp.log"
+    },
+    {
+      "name": "lane/search",
+      "status": "pass",
+      "detail": "zig-out/check/logs/test-search.log"
+    },
+    {
+      "name": "lane/audio",
+      "status": "pass",
+      "detail": "zig-out/check/logs/test-audio.log"
+    },
+    {
+      "name": "lane/perception",
+      "status": "pass",
+      "detail": "zig-out/check/logs/test-perception.log"
+    },
+    {
+      "name": "lane/media_import",
+      "status": "pass",
+      "detail": "zig-out/check/logs/test-media_import.log"
+    },
+    {
+      "name": "lane/video",
+      "status": "pass",
+      "detail": "zig-out/check/logs/test-video.log"
+    },
+    {
+      "name": "lane/hackz",
+      "status": "pass",
+      "detail": "zig-out/check/logs/test-hackz.log"
+    },
+    {
+      "name": "live_callback_p99_below_0.4ms",
+      "status": "unverified",
+      "detail": "needs the reference Mac and Core Audio adapter (testkit/live.md)"
+    },
+    {
+      "name": "live_zero_underruns_30min",
+      "status": "unverified",
+      "detail": "needs the reference Mac (testkit/live.md)"
+    },
+    {
+      "name": "analog_latency_p95_15ms",
+      "status": "unverified",
+      "detail": "needs the electrical loopback rig (testkit/physical.md)"
+    },
+    {
+      "name": "display_lag_p95_33ms",
+      "status": "unverified",
+      "detail": "needs a photodiode on the reference display (testkit/physical.md)"
+    },
+    {
+      "name": "listener_preference_60pct",
+      "status": "unverified",
+      "detail": "needs 12 listeners x 60 trials (testkit/listening.md)"
+    }
+  ]
+}

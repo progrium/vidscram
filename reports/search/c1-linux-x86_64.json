@@ -1,0 +1,212 @@
+{
+  "version": 1,
+  "commit": "387afa7",
+  "machine": {
+    "os": "linux",
+    "arch": "x86_64",
+    "cpu": "emeraldrapids",
+    "zig_version": "0.17.1"
+  },
+  "mode": "bench",
+  "seed": 3244204740,
+  "inputs": [],
+  "percentiles": [
+    {
+      "name": "search_attack_scalar",
+      "clock": "wall",
+      "count": 200,
+      "p50": 1102555,
+      "p95": 1542170,
+      "p99": 2452617,
+      "max": 3067849
+    },
+    {
+      "name": "search_attack_f32_warm",
+      "clock": "wall",
+      "count": 2000,
+      "p50": 227376,
+      "p95": 253006,
+      "p99": 271537,
+      "max": 1138441
+    },
+    {
+      "name": "search_attack_f32_cold",
+      "clock": "wall",
+      "count": 300,
+      "p50": 525268,
+      "p95": 672219,
+      "p99": 725860,
+      "max": 1763175
+    },
+    {
+      "name": "search_attack_f16_warm",
+      "clock": "wall",
+      "count": 2000,
+      "p50": 199025,
+      "p95": 258768,
+      "p99": 385984,
+      "max": 1804907
+    },
+    {
+      "name": "search_attack_f16_cold",
+      "clock": "wall",
+      "count": 300,
+      "p50": 361893,
+      "p95": 486560,
+      "p99": 586047,
+      "max": 1399972
+    },
+    {
+      "name": "search_attack_f16_deadline",
+      "clock": "wall",
+      "count": 2000,
+      "p50": 205923,
+      "p95": 251631,
+      "p99": 350750,
+      "max": 1097950
+    },
+    {
+      "name": "search_attack_f16_group_1of8",
+      "clock": "wall",
+      "count": 2000,
+      "p50": 72272,
+      "p95": 94965,
+      "p99": 133947,
+      "max": 1296866
+    },
+    {
+      "name": "search_attack_f16_group_4of8",
+      "clock": "wall",
+      "count": 2000,
+      "p50": 133131,
+      "p95": 172480,
+      "p99": 322965,
+      "max": 1676227
+    },
+    {
+      "name": "search_attack_continuation",
+      "clock": "wall",
+      "count": 2000,
+      "p50": 415,
+      "p95": 650,
+      "p99": 768,
+      "max": 19629
+    },
+    {
+      "name": "search_body_scalar",
+      "clock": "wall",
+      "count": 200,
+      "p50": 3149526,
+      "p95": 4524754,
+      "p99": 4860372,
+      "max": 5883382
+    },
+    {
+      "name": "search_body_f32_warm",
+      "clock": "wall",
+      "count": 2000,
+      "p50": 491106,
+      "p95": 577917,
+      "p99": 696123,
+      "max": 3481141
+    },
+    {
+      "name": "search_body_f32_cold",
+      "clock": "wall",
+      "count": 300,
+      "p50": 1135796,
+      "p95": 1398416,
+      "p99": 1544092,
+      "max": 2065511
+    },
+    {
+      "name": "search_body_f16_warm",
+      "clock": "wall",
+      "count": 2000,
+      "p50": 363942,
+      "p95": 476481,
+      "p99": 641628,
+      "max": 2723295
+    },
+    {
+      "name": "search_body_f16_cold",
+      "clock": "wall",
+      "count": 300,
+      "p50": 840920,
+      "p95": 1027761,
+      "p99": 1638527,
+      "max": 2934522
+    },
+    {
+      "name": "search_body_f16_deadline",
+      "clock": "wall",
+      "count": 2000,
+      "p50": 353382,
+      "p95": 447763,
+      "p99": 560120,
+      "max": 2525637
+    },
+    {
+      "name": "search_body_f16_group_1of8",
+      "clock": "wall",
+      "count": 2000,
+      "p50": 87535,
+      "p95": 119749,
+      "p99": 141993,
+      "max": 295534
+    },
+    {
+      "name": "search_body_f16_group_4of8",
+      "clock": "wall",
+      "count": 2000,
+      "p50": 240038,
+      "p95": 312718,
+      "p99": 392580,
+      "max": 2889110
+    },
+    {
+      "name": "search_body_continuation",
+      "clock": "wall",
+      "count": 2000,
+      "p50": 532,
+      "p95": 861,
+      "p99": 1053,
+      "max": 26772
+    }
+  ],
+  "misses": {
+    "late_attacks": 0,
+    "late_bodies": 0,
+    "fallbacks": 0,
+    "underruns": 0,
+    "frame_misses": 0
+  },
+  "evidence": [],
+  "checks": [
+    {
+      "name": "search_f32_simd_equals_reference",
+      "status": "pass",
+      "detail": "attack 0/600, body 0/600 synthetic queries differ (k=32, three group masks)"
+    },
+    {
+      "name": "search_f16_rerank_exact_recall",
+      "status": "pass",
+      "detail": "exact top-32 rows returned: attack 19200/19200, body 19200/19200 (synthetic)"
+    },
+    {
+      "name": "search_p99_half_budget",
+      "status": "fail",
+      "detail": "worst f16+rerank p99 1638.5 us (warm and cold, 120k rows) on this machine; limit 500 us so features and handoff keep half of 1 ms"
+    },
+    {
+      "name": "perceptual_winner_recall_top32",
+      "status": "unverified",
+      "detail": "attack: winner is the L1 nearest by construction (spec §4); body: proxy scorer only (83.0%), needs perception's exhaustive scorer and real held-out queries"
+    },
+    {
+      "name": "integrated_feature_search_handoff_1ms",
+      "status": "unverified",
+      "detail": "search measured alone on synthetic vectors; feature extraction (B) and worker handoff (A) not yet integrated"
+    }
+  ]
+}

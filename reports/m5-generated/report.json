@@ -1,0 +1,146 @@
+{
+  "version": 1,
+  "commit": "8baa252",
+  "machine": {
+    "os": "linux",
+    "arch": "x86_64",
+    "cpu": "graniterapids",
+    "zig_version": "0.17.1"
+  },
+  "mode": "replay",
+  "seed": 6650210391987060737,
+  "inputs": [
+    {
+      "path": "zig-out/fixtures/long/performance.wav",
+      "hash": "sha256:23f0601ac2b7a088bf3fc2ba78d08a7051540442bf120db289ad32f388442df7"
+    },
+    {
+      "path": "zig-out/fixtures/long/collection",
+      "hash": "proxies for 10 sources"
+    },
+    {
+      "path": "zig-out/m5/collection/manifest.json",
+      "hash": "sha256:ac86b627c0a374681d8ab6f4f15aa7a63d62592f883889792a91de6794212cc4"
+    }
+  ],
+  "percentiles": [
+    {
+      "name": "attack_slack_samples",
+      "clock": "simulated",
+      "count": 1200,
+      "p50": 186,
+      "p95": 214,
+      "p99": 216,
+      "max": 216
+    },
+    {
+      "name": "attack_placement_error_samples",
+      "clock": "simulated",
+      "count": 1200,
+      "p50": 0,
+      "p95": 0,
+      "p99": 0,
+      "max": 0
+    },
+    {
+      "name": "video_cut_to_frame_samples",
+      "clock": "simulated",
+      "count": 6571,
+      "p50": 162,
+      "p95": 626,
+      "p99": 795,
+      "max": 1388
+    }
+  ],
+  "misses": {
+    "late_attacks": 0,
+    "late_bodies": 0,
+    "fallbacks": 5,
+    "underruns": 0,
+    "frame_misses": 1277
+  },
+  "evidence": [
+    "out.wav",
+    "trace.jsonl",
+    "video.jsonl",
+    "preview.mp4",
+    "report.json"
+  ],
+  "checks": [
+    {
+      "name": "collection",
+      "status": "pass",
+      "detail": "10 sources, 28800000 samples, 76408 fragments"
+    },
+    {
+      "name": "determinism",
+      "status": "pass",
+      "detail": "trace sha256:06cb5aec7358a6143732ab8cfb5d5d825e23942b932aeb614a9568a166edff86, output sha256:5c6ccc48383babfa8722f2f4e91db0ab1be02002aad42627681ab3adb1f83c29"
+    },
+    {
+      "name": "causality",
+      "status": "pass",
+      "detail": "7 cuts, 601508 records identical with the future replaced by noise"
+    },
+    {
+      "name": "stale_decisions_never_play",
+      "status": "pass",
+      "detail": "0 late decisions played without a fallback"
+    },
+    {
+      "name": "attack_placement_exact",
+      "status": "pass",
+      "detail": "0 of 1200 attacks off their due sample"
+    },
+    {
+      "name": "source_boundaries",
+      "status": "pass",
+      "detail": "0 cursors outside their source; 0 renderer reads past pcm_end"
+    },
+    {
+      "name": "no_dry_leakage",
+      "status": "pass",
+      "detail": "peak 0 with a silent collection"
+    },
+    {
+      "name": "video_cursor",
+      "status": "pass",
+      "detail": "56613 played events resolve to a proxy frame; 0 verified by barcode (trace level)"
+    },
+    {
+      "name": "video_preview",
+      "status": "pass",
+      "detail": "36012 refreshes, 9594 shown, 1277 held, 5694 obsolete dropped; identity 28378 checked, 0 mismatched; mp4 written"
+    },
+    {
+      "name": "body_recovery_95pct",
+      "status": "pass",
+      "detail": "identifiable: 916 of 939 (97.6%, from 3872 sampled decisions, margin 1.10); all non-silent: 18685 of 54170 (34.5%) on the true source within 480 samples"
+    },
+    {
+      "name": "live_callback_p99_below_0.4ms",
+      "status": "unverified",
+      "detail": "needs the reference Mac and Core Audio adapter (testkit/live.md)"
+    },
+    {
+      "name": "live_zero_underruns_30min",
+      "status": "unverified",
+      "detail": "needs the reference Mac (testkit/live.md)"
+    },
+    {
+      "name": "analog_latency_p95_15ms",
+      "status": "unverified",
+      "detail": "needs the electrical loopback rig (testkit/physical.md)"
+    },
+    {
+      "name": "display_lag_p95_33ms",
+      "status": "unverified",
+      "detail": "needs a photodiode on the reference display (testkit/physical.md)"
+    },
+    {
+      "name": "listener_preference_60pct",
+      "status": "unverified",
+      "detail": "needs 12 listeners x 60 trials (testkit/listening.md)"
+    }
+  ]
+}

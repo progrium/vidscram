@@ -1,0 +1,1523 @@
+{
+  "spike": "B1",
+  "seed": 11624173,
+  "commit": "be11810",
+  "corpus": {
+    "kind": "generated",
+    "path": null,
+    "classes": [
+      "kick",
+      "snare",
+      "hat"
+    ],
+    "recordings": 816
+  },
+  "preset": "percussion",
+  "targets": {
+    "first_hit_balanced_accuracy": 0.8500000238418579,
+    "held_out_queries_per_class": 100
+  },
+  "generalization": "unverified",
+  "generalization_detail": "generated sounds only verify plumbing; no labeled recordings available. Measured on generated sounds: 94.3% balanced first-hit accuracy from 3.5 ms on 300 held-out queries (fewest per class 100), log-mel baseline 97.0%",
+  "partitions": [
+    {
+      "split": "held_out",
+      "onset_jitter_samples": 0,
+      "index_recordings": 108,
+      "queries": 300,
+      "queries_per_class": [
+        100,
+        100,
+        100
+      ],
+      "attack": [
+        {
+          "prefix_samples": 168,
+          "prefix_ms": 3.5,
+          "added_latency_ms": 0,
+          "perceptual": {
+            "balanced": 0.9433333277702332,
+            "recall": [
+              0.8999999761581421,
+              0.9300000071525574,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.9700000286102295,
+            "recall": [
+              0.9599999785423279,
+              0.9700000286102295,
+              0.9800000190734863
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "scorers_disagree": 0.8866666555404663
+        },
+        {
+          "prefix_samples": 288,
+          "prefix_ms": 6,
+          "added_latency_ms": 2.5,
+          "perceptual": {
+            "balanced": 0.9733333587646484,
+            "recall": [
+              0.9200000166893005,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.9766666889190674,
+            "recall": [
+              0.9399999976158142,
+              0.9900000095367432,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "scorers_disagree": 0.800000011920929
+        },
+        {
+          "prefix_samples": 480,
+          "prefix_ms": 10,
+          "added_latency_ms": 6.5,
+          "perceptual": {
+            "balanced": 0.9866666793823242,
+            "recall": [
+              0.9599999785423279,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.9933333396911621,
+            "recall": [
+              0.9800000190734863,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "scorers_disagree": 0.8566666841506958
+        }
+      ],
+      "body": [
+        {
+          "elapsed_ms": 5,
+          "perceptual": {
+            "balanced": 0.9733333587646484,
+            "recall": [
+              0.9200000166893005,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.8700000643730164,
+            "recall": [
+              0.6200000047683716,
+              0.9900000095367432,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          }
+        },
+        {
+          "elapsed_ms": 10,
+          "perceptual": {
+            "balanced": 0.9666666984558105,
+            "recall": [
+              0.8999999761581421,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.7400000095367432,
+            "recall": [
+              0.23000000417232513,
+              0.9900000095367432,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          }
+        },
+        {
+          "elapsed_ms": 15,
+          "perceptual": {
+            "balanced": 1,
+            "recall": [
+              1,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.8833333849906921,
+            "recall": [
+              0.6499999761581421,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          }
+        },
+        {
+          "elapsed_ms": 20,
+          "perceptual": {
+            "balanced": 1,
+            "recall": [
+              1,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.9000000357627869,
+            "recall": [
+              0.699999988079071,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          }
+        },
+        {
+          "elapsed_ms": 25,
+          "perceptual": {
+            "balanced": 1,
+            "recall": [
+              1,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 1,
+            "recall": [
+              1,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          }
+        },
+        {
+          "elapsed_ms": 30,
+          "perceptual": {
+            "balanced": 1,
+            "recall": [
+              1,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 1,
+            "recall": [
+              1,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          }
+        },
+        {
+          "elapsed_ms": 35,
+          "perceptual": {
+            "balanced": 0.996666669845581,
+            "recall": [
+              0.9900000095367432,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.9900000095367432,
+            "recall": [
+              0.9700000286102295,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          }
+        },
+        {
+          "elapsed_ms": 40,
+          "perceptual": {
+            "balanced": 0.996666669845581,
+            "recall": [
+              0.9900000095367432,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.9833333492279053,
+            "recall": [
+              0.949999988079071,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          }
+        },
+        {
+          "elapsed_ms": 45,
+          "perceptual": {
+            "balanced": 1,
+            "recall": [
+              1,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.9533333778381348,
+            "recall": [
+              0.8600000143051147,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          }
+        },
+        {
+          "elapsed_ms": 50,
+          "perceptual": {
+            "balanced": 1,
+            "recall": [
+              1,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.9133333563804626,
+            "recall": [
+              0.7599999904632568,
+              1,
+              0.9800000190734863
+            ],
+            "queries": 300,
+            "no_pick": 0
+          }
+        }
+      ],
+      "changes": [
+        {
+          "scorer": "perceptual",
+          "from": "3.5 ms attack",
+          "to": "50 ms body",
+          "compared": 300,
+          "recording_changed": 0.9333333373069763,
+          "class_changed": 0.05666666850447655,
+          "improved": 0.05666666850447655,
+          "worsened": 0
+        },
+        {
+          "scorer": "perceptual",
+          "from": "5 ms body",
+          "to": "50 ms body",
+          "compared": 300,
+          "recording_changed": 0.8433333039283752,
+          "class_changed": 0.02666666731238365,
+          "improved": 0.02666666731238365,
+          "worsened": 0
+        },
+        {
+          "scorer": "logmel",
+          "from": "3.5 ms attack",
+          "to": "50 ms body",
+          "compared": 300,
+          "recording_changed": 0.9233333468437195,
+          "class_changed": 0.10999999940395355,
+          "improved": 0.02666666731238365,
+          "worsened": 0.0833333358168602
+        },
+        {
+          "scorer": "logmel",
+          "from": "5 ms body",
+          "to": "50 ms body",
+          "compared": 300,
+          "recording_changed": 0.9433333277702332,
+          "class_changed": 0.15666666626930237,
+          "improved": 0.10000000149011612,
+          "worsened": 0.05666666850447655
+        }
+      ]
+    },
+    {
+      "split": "held_out",
+      "onset_jitter_samples": 24,
+      "index_recordings": 108,
+      "queries": 300,
+      "queries_per_class": [
+        100,
+        100,
+        100
+      ],
+      "attack": [
+        {
+          "prefix_samples": 168,
+          "prefix_ms": 3.5,
+          "added_latency_ms": 0,
+          "perceptual": {
+            "balanced": 0.9466667175292969,
+            "recall": [
+              0.9100000262260437,
+              0.9300000071525574,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.9766666889190674,
+            "recall": [
+              0.9700000286102295,
+              0.9800000190734863,
+              0.9800000190734863
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "scorers_disagree": 0.8899999856948853
+        },
+        {
+          "prefix_samples": 288,
+          "prefix_ms": 6,
+          "added_latency_ms": 2.5,
+          "perceptual": {
+            "balanced": 0.9833333492279053,
+            "recall": [
+              0.949999988079071,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.9700000286102295,
+            "recall": [
+              0.9399999976158142,
+              0.9800000190734863,
+              0.9900000095367432
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "scorers_disagree": 0.7833333611488342
+        },
+        {
+          "prefix_samples": 480,
+          "prefix_ms": 10,
+          "added_latency_ms": 6.5,
+          "perceptual": {
+            "balanced": 0.9900000095367432,
+            "recall": [
+              0.9700000286102295,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.9900000095367432,
+            "recall": [
+              0.9700000286102295,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "scorers_disagree": 0.8399999737739563
+        }
+      ],
+      "body": [
+        {
+          "elapsed_ms": 5,
+          "perceptual": {
+            "balanced": 0.9733333587646484,
+            "recall": [
+              0.9200000166893005,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.8700000643730164,
+            "recall": [
+              0.6299999952316284,
+              0.9900000095367432,
+              0.9900000095367432
+            ],
+            "queries": 300,
+            "no_pick": 0
+          }
+        },
+        {
+          "elapsed_ms": 10,
+          "perceptual": {
+            "balanced": 0.9700000286102295,
+            "recall": [
+              0.9100000262260437,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.7400000095367432,
+            "recall": [
+              0.23000000417232513,
+              0.9900000095367432,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          }
+        },
+        {
+          "elapsed_ms": 15,
+          "perceptual": {
+            "balanced": 0.996666669845581,
+            "recall": [
+              0.9900000095367432,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.8766667246818542,
+            "recall": [
+              0.6299999952316284,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          }
+        },
+        {
+          "elapsed_ms": 20,
+          "perceptual": {
+            "balanced": 1,
+            "recall": [
+              1,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.9000000357627869,
+            "recall": [
+              0.699999988079071,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          }
+        },
+        {
+          "elapsed_ms": 25,
+          "perceptual": {
+            "balanced": 1,
+            "recall": [
+              1,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 1,
+            "recall": [
+              1,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          }
+        },
+        {
+          "elapsed_ms": 30,
+          "perceptual": {
+            "balanced": 1,
+            "recall": [
+              1,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 1,
+            "recall": [
+              1,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          }
+        },
+        {
+          "elapsed_ms": 35,
+          "perceptual": {
+            "balanced": 0.996666669845581,
+            "recall": [
+              0.9900000095367432,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.9900000095367432,
+            "recall": [
+              0.9700000286102295,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          }
+        },
+        {
+          "elapsed_ms": 40,
+          "perceptual": {
+            "balanced": 0.996666669845581,
+            "recall": [
+              0.9900000095367432,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.9833333492279053,
+            "recall": [
+              0.949999988079071,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          }
+        },
+        {
+          "elapsed_ms": 45,
+          "perceptual": {
+            "balanced": 1,
+            "recall": [
+              1,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.9533333778381348,
+            "recall": [
+              0.8600000143051147,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          }
+        },
+        {
+          "elapsed_ms": 50,
+          "perceptual": {
+            "balanced": 1,
+            "recall": [
+              1,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.9133333563804626,
+            "recall": [
+              0.7599999904632568,
+              1,
+              0.9800000190734863
+            ],
+            "queries": 300,
+            "no_pick": 0
+          }
+        }
+      ],
+      "changes": [
+        {
+          "scorer": "perceptual",
+          "from": "3.5 ms attack",
+          "to": "50 ms body",
+          "compared": 300,
+          "recording_changed": 0.9333333373069763,
+          "class_changed": 0.0533333346247673,
+          "improved": 0.0533333346247673,
+          "worsened": 0
+        },
+        {
+          "scorer": "perceptual",
+          "from": "5 ms body",
+          "to": "50 ms body",
+          "compared": 300,
+          "recording_changed": 0.8500000238418579,
+          "class_changed": 0.02666666731238365,
+          "improved": 0.02666666731238365,
+          "worsened": 0
+        },
+        {
+          "scorer": "logmel",
+          "from": "3.5 ms attack",
+          "to": "50 ms body",
+          "compared": 300,
+          "recording_changed": 0.9133333563804626,
+          "class_changed": 0.10333333164453506,
+          "improved": 0.019999999552965164,
+          "worsened": 0.0833333358168602
+        },
+        {
+          "scorer": "logmel",
+          "from": "5 ms body",
+          "to": "50 ms body",
+          "compared": 300,
+          "recording_changed": 0.9300000071525574,
+          "class_changed": 0.15666666626930237,
+          "improved": 0.10000000149011612,
+          "worsened": 0.05666666850447655
+        }
+      ]
+    },
+    {
+      "split": "tune",
+      "onset_jitter_samples": 0,
+      "index_recordings": 108,
+      "queries": 300,
+      "queries_per_class": [
+        100,
+        100,
+        100
+      ],
+      "attack": [
+        {
+          "prefix_samples": 168,
+          "prefix_ms": 3.5,
+          "added_latency_ms": 0,
+          "perceptual": {
+            "balanced": 0.9433333277702332,
+            "recall": [
+              0.9100000262260437,
+              0.9200000166893005,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.9600000381469727,
+            "recall": [
+              0.9599999785423279,
+              0.9200000166893005,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "scorers_disagree": 0.8500000238418579
+        },
+        {
+          "prefix_samples": 288,
+          "prefix_ms": 6,
+          "added_latency_ms": 2.5,
+          "perceptual": {
+            "balanced": 0.9666666984558105,
+            "recall": [
+              0.9599999785423279,
+              0.9399999976158142,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.9733333587646484,
+            "recall": [
+              0.9800000190734863,
+              0.9399999976158142,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "scorers_disagree": 0.8166666626930237
+        },
+        {
+          "prefix_samples": 480,
+          "prefix_ms": 10,
+          "added_latency_ms": 6.5,
+          "perceptual": {
+            "balanced": 0.9833333492279053,
+            "recall": [
+              1,
+              0.949999988079071,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.9866666793823242,
+            "recall": [
+              1,
+              0.9599999785423279,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "scorers_disagree": 0.8100000023841858
+        }
+      ],
+      "body": [
+        {
+          "elapsed_ms": 5,
+          "perceptual": {
+            "balanced": 0.9633333683013916,
+            "recall": [
+              0.9800000190734863,
+              0.9100000262260437,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.9033333659172058,
+            "recall": [
+              0.75,
+              0.9599999785423279,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          }
+        },
+        {
+          "elapsed_ms": 10,
+          "perceptual": {
+            "balanced": 0.9433333277702332,
+            "recall": [
+              0.9200000166893005,
+              0.9100000262260437,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.7366666793823242,
+            "recall": [
+              0.25,
+              0.9599999785423279,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          }
+        },
+        {
+          "elapsed_ms": 15,
+          "perceptual": {
+            "balanced": 0.9533333778381348,
+            "recall": [
+              0.949999988079071,
+              0.9100000262260437,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.9133333563804626,
+            "recall": [
+              0.7400000095367432,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          }
+        },
+        {
+          "elapsed_ms": 20,
+          "perceptual": {
+            "balanced": 0.9933333396911621,
+            "recall": [
+              1,
+              0.9800000190734863,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.9566666483879089,
+            "recall": [
+              0.8700000047683716,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          }
+        },
+        {
+          "elapsed_ms": 25,
+          "perceptual": {
+            "balanced": 1,
+            "recall": [
+              1,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.9766666889190674,
+            "recall": [
+              0.9399999976158142,
+              0.9900000095367432,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          }
+        },
+        {
+          "elapsed_ms": 30,
+          "perceptual": {
+            "balanced": 1,
+            "recall": [
+              1,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.9933333396911621,
+            "recall": [
+              0.9800000190734863,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          }
+        },
+        {
+          "elapsed_ms": 35,
+          "perceptual": {
+            "balanced": 0.996666669845581,
+            "recall": [
+              1,
+              0.9900000095367432,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.9866666793823242,
+            "recall": [
+              0.9599999785423279,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          }
+        },
+        {
+          "elapsed_ms": 40,
+          "perceptual": {
+            "balanced": 0.9933333396911621,
+            "recall": [
+              0.9900000095367432,
+              0.9900000095367432,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.9733333587646484,
+            "recall": [
+              0.9200000166893005,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          }
+        },
+        {
+          "elapsed_ms": 45,
+          "perceptual": {
+            "balanced": 0.9766666889190674,
+            "recall": [
+              0.9300000071525574,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.9566666483879089,
+            "recall": [
+              0.8700000047683716,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          }
+        },
+        {
+          "elapsed_ms": 50,
+          "perceptual": {
+            "balanced": 0.9700000286102295,
+            "recall": [
+              0.9100000262260437,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.9366666674613953,
+            "recall": [
+              0.8199999928474426,
+              1,
+              0.9900000095367432
+            ],
+            "queries": 300,
+            "no_pick": 0
+          }
+        }
+      ],
+      "changes": [
+        {
+          "scorer": "perceptual",
+          "from": "3.5 ms attack",
+          "to": "50 ms body",
+          "compared": 300,
+          "recording_changed": 0.9466666579246521,
+          "class_changed": 0.08666666597127914,
+          "improved": 0.05666666850447655,
+          "worsened": 0.029999999329447746
+        },
+        {
+          "scorer": "perceptual",
+          "from": "5 ms body",
+          "to": "50 ms body",
+          "compared": 300,
+          "recording_changed": 0.9366666674613953,
+          "class_changed": 0.06666667014360428,
+          "improved": 0.036666665226221085,
+          "worsened": 0.029999999329447746
+        },
+        {
+          "scorer": "logmel",
+          "from": "3.5 ms attack",
+          "to": "50 ms body",
+          "compared": 300,
+          "recording_changed": 0.9666666388511658,
+          "class_changed": 0.09666666388511658,
+          "improved": 0.036666665226221085,
+          "worsened": 0.05999999865889549
+        },
+        {
+          "scorer": "logmel",
+          "from": "5 ms body",
+          "to": "50 ms body",
+          "compared": 300,
+          "recording_changed": 0.9466666579246521,
+          "class_changed": 0.14000000059604645,
+          "improved": 0.08666666597127914,
+          "worsened": 0.0533333346247673
+        }
+      ]
+    },
+    {
+      "split": "tune",
+      "onset_jitter_samples": 24,
+      "index_recordings": 108,
+      "queries": 300,
+      "queries_per_class": [
+        100,
+        100,
+        100
+      ],
+      "attack": [
+        {
+          "prefix_samples": 168,
+          "prefix_ms": 3.5,
+          "added_latency_ms": 0,
+          "perceptual": {
+            "balanced": 0.9333333373069763,
+            "recall": [
+              0.8899999856948853,
+              0.9100000262260437,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.9633333683013916,
+            "recall": [
+              0.9700000286102295,
+              0.9200000166893005,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "scorers_disagree": 0.8333333134651184
+        },
+        {
+          "prefix_samples": 288,
+          "prefix_ms": 6,
+          "added_latency_ms": 2.5,
+          "perceptual": {
+            "balanced": 0.9733333587646484,
+            "recall": [
+              0.9800000190734863,
+              0.9399999976158142,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.9733333587646484,
+            "recall": [
+              0.9800000190734863,
+              0.9399999976158142,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "scorers_disagree": 0.8199999928474426
+        },
+        {
+          "prefix_samples": 480,
+          "prefix_ms": 10,
+          "added_latency_ms": 6.5,
+          "perceptual": {
+            "balanced": 0.9866666793823242,
+            "recall": [
+              1,
+              0.9599999785423279,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.9866666793823242,
+            "recall": [
+              1,
+              0.9599999785423279,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "scorers_disagree": 0.8199999928474426
+        }
+      ],
+      "body": [
+        {
+          "elapsed_ms": 5,
+          "perceptual": {
+            "balanced": 0.9600000381469727,
+            "recall": [
+              0.9700000286102295,
+              0.9100000262260437,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.9066666960716248,
+            "recall": [
+              0.7599999904632568,
+              0.9599999785423279,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          }
+        },
+        {
+          "elapsed_ms": 10,
+          "perceptual": {
+            "balanced": 0.9399999976158142,
+            "recall": [
+              0.9200000166893005,
+              0.8999999761581421,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.7333333492279053,
+            "recall": [
+              0.25999999046325684,
+              0.9399999976158142,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          }
+        },
+        {
+          "elapsed_ms": 15,
+          "perceptual": {
+            "balanced": 0.9566666483879089,
+            "recall": [
+              0.9399999976158142,
+              0.9300000071525574,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.9066666960716248,
+            "recall": [
+              0.7200000286102295,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          }
+        },
+        {
+          "elapsed_ms": 20,
+          "perceptual": {
+            "balanced": 0.9866666793823242,
+            "recall": [
+              0.9900000095367432,
+              0.9700000286102295,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.9566666483879089,
+            "recall": [
+              0.8700000047683716,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          }
+        },
+        {
+          "elapsed_ms": 25,
+          "perceptual": {
+            "balanced": 1,
+            "recall": [
+              1,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.9733333587646484,
+            "recall": [
+              0.9300000071525574,
+              0.9900000095367432,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          }
+        },
+        {
+          "elapsed_ms": 30,
+          "perceptual": {
+            "balanced": 0.996666669845581,
+            "recall": [
+              1,
+              0.9900000095367432,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.9933333396911621,
+            "recall": [
+              0.9800000190734863,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          }
+        },
+        {
+          "elapsed_ms": 35,
+          "perceptual": {
+            "balanced": 0.996666669845581,
+            "recall": [
+              1,
+              0.9900000095367432,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.9866666793823242,
+            "recall": [
+              0.9599999785423279,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          }
+        },
+        {
+          "elapsed_ms": 40,
+          "perceptual": {
+            "balanced": 0.996666669845581,
+            "recall": [
+              0.9900000095367432,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.9733333587646484,
+            "recall": [
+              0.9200000166893005,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          }
+        },
+        {
+          "elapsed_ms": 45,
+          "perceptual": {
+            "balanced": 0.9766666889190674,
+            "recall": [
+              0.9300000071525574,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.9566666483879089,
+            "recall": [
+              0.8700000047683716,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          }
+        },
+        {
+          "elapsed_ms": 50,
+          "perceptual": {
+            "balanced": 0.9700000286102295,
+            "recall": [
+              0.9100000262260437,
+              1,
+              1
+            ],
+            "queries": 300,
+            "no_pick": 0
+          },
+          "logmel": {
+            "balanced": 0.9366666674613953,
+            "recall": [
+              0.8199999928474426,
+              1,
+              0.9900000095367432
+            ],
+            "queries": 300,
+            "no_pick": 0
+          }
+        }
+      ],
+      "changes": [
+        {
+          "scorer": "perceptual",
+          "from": "3.5 ms attack",
+          "to": "50 ms body",
+          "compared": 300,
+          "recording_changed": 0.9399999976158142,
+          "class_changed": 0.09666666388511658,
+          "improved": 0.06666667014360428,
+          "worsened": 0.029999999329447746
+        },
+        {
+          "scorer": "perceptual",
+          "from": "5 ms body",
+          "to": "50 ms body",
+          "compared": 300,
+          "recording_changed": 0.9300000071525574,
+          "class_changed": 0.07000000029802322,
+          "improved": 0.03999999910593033,
+          "worsened": 0.029999999329447746
+        },
+        {
+          "scorer": "logmel",
+          "from": "3.5 ms attack",
+          "to": "50 ms body",
+          "compared": 300,
+          "recording_changed": 0.9566666483879089,
+          "class_changed": 0.10000000149011612,
+          "improved": 0.036666665226221085,
+          "worsened": 0.06333333253860474
+        },
+        {
+          "scorer": "logmel",
+          "from": "5 ms body",
+          "to": "50 ms body",
+          "compared": 300,
+          "recording_changed": 0.9399999976158142,
+          "class_changed": 0.1366666704416275,
+          "improved": 0.0833333358168602,
+          "worsened": 0.0533333346247673
+        }
+      ]
+    }
+  ],
+  "cost": [
+    {
+      "name": "attack_features_ns_per_call",
+      "clock": "wall",
+      "count": 2000,
+      "p50": 8280,
+      "p95": 11099.5,
+      "p99": 13693.75,
+      "max": 17305.5
+    },
+    {
+      "name": "body_features_ns_per_hop",
+      "clock": "wall",
+      "count": 2000,
+      "p50": 80191.5,
+      "p95": 89077.25,
+      "p99": 105607.25,
+      "max": 1623730.25
+    },
+    {
+      "name": "attack_score_ns_per_candidate",
+      "clock": "wall",
+      "count": 2000,
+      "p50": 6.08984375,
+      "p95": 6.140625,
+      "p99": 6.2109375,
+      "max": 94.8671875
+    },
+    {
+      "name": "body_score_ns_per_candidate",
+      "clock": "wall",
+      "count": 2000,
+      "p50": 15.75,
+      "p95": 15.8359375,
+      "p99": 29.6484375,
+      "max": 129.0546875
+    }
+  ],
+  "listening_trials": 60
+}

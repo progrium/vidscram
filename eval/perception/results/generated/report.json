@@ -1,0 +1,88 @@
+{
+  "version": 1,
+  "commit": "be11810",
+  "machine": {
+    "os": "linux",
+    "arch": "x86_64",
+    "cpu": "",
+    "zig_version": "0.17.1"
+  },
+  "mode": "eval",
+  "seed": 11624173,
+  "inputs": [],
+  "percentiles": [
+    {
+      "name": "attack_features_ns_per_call",
+      "clock": "wall",
+      "count": 2000,
+      "p50": 8280,
+      "p95": 11099.5,
+      "p99": 13693.75,
+      "max": 17305.5
+    },
+    {
+      "name": "body_features_ns_per_hop",
+      "clock": "wall",
+      "count": 2000,
+      "p50": 80191.5,
+      "p95": 89077.25,
+      "p99": 105607.25,
+      "max": 1623730.25
+    },
+    {
+      "name": "attack_score_ns_per_candidate",
+      "clock": "wall",
+      "count": 2000,
+      "p50": 6.08984375,
+      "p95": 6.140625,
+      "p99": 6.2109375,
+      "max": 94.8671875
+    },
+    {
+      "name": "body_score_ns_per_candidate",
+      "clock": "wall",
+      "count": 2000,
+      "p50": 15.75,
+      "p95": 15.8359375,
+      "p99": 29.6484375,
+      "max": 129.0546875
+    }
+  ],
+  "misses": {
+    "late_attacks": 0,
+    "late_bodies": 0,
+    "fallbacks": 0,
+    "underruns": 0,
+    "frame_misses": 0
+  },
+  "evidence": [
+    "results.json",
+    "trials.jsonl",
+    "trials_key.jsonl",
+    "selections.jsonl",
+    "trials/",
+    "changes/"
+  ],
+  "checks": [
+    {
+      "name": "b1_plumbing_generated",
+      "status": "pass",
+      "detail": "both scorers run end to end and clear 1.5x chance (50.0%): 94.3% balanced first-hit accuracy from 3.5 ms on 300 held-out queries (fewest per class 100), log-mel baseline 97.0%"
+    },
+    {
+      "name": "b1_first_hit_accuracy",
+      "status": "unverified",
+      "detail": "generated sounds only verify plumbing; no labeled recordings available. Measured on generated sounds: 94.3% balanced first-hit accuracy from 3.5 ms on 300 held-out queries (fewest per class 100), log-mel baseline 97.0%"
+    },
+    {
+      "name": "b1_listener_preference",
+      "status": "unverified",
+      "detail": "needs at least 12 listeners x 60 blinded trials; 60 trials written, no judgments collected"
+    },
+    {
+      "name": "b1_extractor_cost",
+      "status": "unverified",
+      "detail": "measured on x86_64-linux, not the reference Mac: attack features p99 13694 ns, body features p99 105607 ns per hop"
+    }
+  ]
+}

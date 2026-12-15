@@ -1,0 +1,19 @@
+.{
+    .name = .hackz,
+    .version = "0.0.0",
+    .fingerprint = 0x90b204c0dfc76254,
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{},
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "contracts",
+        "fixtures",
+        "cmd",
+        "engine",
+        "eval",
+        "bench",
+        "tools",
+        "media",
+    },
+}

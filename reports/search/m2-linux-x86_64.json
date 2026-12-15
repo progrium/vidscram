@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "commit": "9906db8",
+  "machine": {
+    "os": "linux",
+    "arch": "x86_64",
+    "cpu": "emeraldrapids",
+    "zig_version": "0.17.1"
+  },
+  "mode": "eval",
+  "seed": 6650210391987060738,
+  "inputs": [],
+  "percentiles": [
+    {
+      "name": "m2_body_f32_warm",
+      "clock": "wall",
+      "count": 2000,
+      "p50": 206367,
+      "p95": 323048,
+      "p99": 475617,
+      "max": 1195918
+    },
+    {
+      "name": "m2_body_f16_warm",
+      "clock": "wall",
+      "count": 2000,
+      "p50": 188060,
+      "p95": 281380,
+      "p99": 343600,
+      "max": 491500
+    },
+    {
+      "name": "m2_body_f16_cold",
+      "clock": "wall",
+      "count": 300,
+      "p50": 457540,
+      "p95": 659919,
+      "p99": 713635,
+      "max": 5824750
+    }
+  ],
+  "misses": {
+    "late_attacks": 0,
+    "late_bodies": 0,
+    "fallbacks": 0,
+    "underruns": 0,
+    "frame_misses": 0
+  },
+  "evidence": [],
+  "checks": [
+    {
+      "name": "perceptual_winner_recall_top32_percussion",
+      "status": "fail",
+      "detail": "generated long fixture: winner in top 32/64/128/256 for 66.8/77.3/83.8/86.8% of 400 queries; target 95% at 32"
+    },
+    {
+      "name": "perceptual_winner_recall_top32_speech",
+      "status": "fail",
+      "detail": "generated long fixture: winner in top 32/64/128/256 for 67.3/77.5/83.3/86.3% of 400 queries; target 95% at 32"
+    },
+    {
+      "name": "perceptual_winner_recall_top32_melody",
+      "status": "fail",
+      "detail": "generated long fixture: winner in top 32/64/128/256 for 66.8/78.5/84.3/87.0% of 400 queries; target 95% at 32"
+    }
+  ]
+}
