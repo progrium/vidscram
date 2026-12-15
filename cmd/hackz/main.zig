@@ -20,7 +20,7 @@ const usage =
     \\
     \\  index  <media-dir> --out <collection>             build a collection
     \\           [--proxy 640x360] [--quality 5] [--no-video]
-    \\           media only for now: manifest, audio.pcm, frames.pack
+    \\           [--no-describe]   skip fragments.jsonl / perception.bin
     \\  replay <collection> <performance.wav> --out <run> [options]
     \\           --engine scripted|audio   (default: audio if available)
     \\           --script <events.jsonl>   render events for --engine scripted
@@ -171,13 +171,15 @@ fn run(cmd: Command, args: *Args, init: std.process.Init, out: *std.Io.Writer) !
                     opts.jpeg_quality = std.fmt.parseInt(u8, try args.value(), 10) catch return error.Usage;
                 } else if (std.mem.eql(u8, f, "--no-video")) {
                     opts.video = false;
+                } else if (std.mem.eql(u8, f, "--no-describe")) {
+                    opts.describe = false;
                 } else return error.Usage;
             }
             const sum = try media_import.importDir(init.gpa, init.io, media, out_dir orelse return error.Usage, opts);
             try out.print("{d} sources, {d} samples ({d:.1} s), {d} proxy frames, frames.pack {d:.1} MB\n", .{
                 sum.sources, sum.pcm_samples, @as(f64, @floatFromInt(sum.pcm_samples)) / 48_000.0, sum.frames, @as(f64, @floatFromInt(sum.pack_bytes)) / 1e6,
             });
-            try out.writeAll("fragments.jsonl is empty: descriptors come from the shared extractor (M3)\n");
+            try out.print("{d} attack and {d} body fragments, {d} perception records\n", .{ sum.attack_fragments, sum.body_fragments, sum.feature_records });
         },
         .live => {
             try out.print("hackz {s}: not implemented yet\n", .{@tagName(cmd)});

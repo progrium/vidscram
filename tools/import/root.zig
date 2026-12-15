@@ -14,13 +14,16 @@
 //! dropped to fill gaps; `-enc_time_base demux` keeps the stream's own
 //! time base. The audio origin is rescaled into that time base.
 //!
-//! Writes manifest.json, audio.pcm, frames.pack and an empty
-//! fragments.jsonl (descriptors come from the shared extractor, M3).
+//! Writes manifest.json, audio.pcm, frames.pack, and (M3) fragments.jsonl
+//! plus perception.bin from the shared extractor `dsp.describeSourceI16`,
+//! the same causal code the engine runs live. Reimporting identical media
+//! gives byte-identical fragments and features.
 //! Subprocesses and file I/O only: never call this from the audio thread.
 
 const std = @import("std");
 pub const contracts = @import("contracts");
 const c = contracts;
+const dsp = @import("dsp");
 const Sample = c.Sample;
 
 pub const Options = struct {
@@ -33,6 +36,8 @@ pub const Options = struct {
     jpeg_quality: u8 = 5,
     /// Import video proxies. Off gives an audio-only collection.
     video: bool = true,
+    /// Index attack and body fragments with the shared extractor.
+    describe: bool = true,
 };
 
 pub const media_extensions = [_][]const u8{ ".wav", ".mkv", ".mp4", ".mov", ".m4v", ".webm", ".avi", ".mpg", ".mpeg", ".ts", ".mts", ".flv", ".wmv", ".ogv" };
@@ -178,6 +183,7 @@ pub const SourceTiming = struct {
     /// Wall time spent in each stage, nanoseconds.
     hash_ns: u64 = 0,
     audio_ns: u64 = 0,
+    describe_ns: u64 = 0,
     video_ns: u64 = 0,
 };
 
@@ -186,6 +192,9 @@ pub const Summary = struct {
     pcm_samples: Sample = 0,
     frames: usize = 0,
     pack_bytes: u64 = 0,
+    attack_fragments: usize = 0,
+    body_fragments: usize = 0,
+    feature_records: usize = 0,
     timing: SourceTiming = .{},
 };
 
@@ -241,6 +250,17 @@ pub fn importFiles(gpa: std.mem.Allocator, io: std.Io, paths: []const []const u8
     var pack_buf: [1 << 16]u8 = undefined;
     var pack_w = pack_file.writerStreaming(io, &pack_buf);
 
+    const frag_file = try out.createFile(io, "fragments.jsonl", .{});
+    defer frag_file.close(io);
+    var frag_buf: [1 << 16]u8 = undefined;
+    var frag_w = frag_file.writerStreaming(io, &frag_buf);
+    const feat_file = try out.createFile(io, "perception.bin", .{});
+    defer feat_file.close(io);
+    var feat_buf: [1 << 16]u8 = undefined;
+    var feat_w = feat_file.writerStreaming(io, &feat_buf);
+    var pcm_scratch: std.Io.Writer.Allocating = .init(gpa);
+    defer pcm_scratch.deinit();
+
     var sum: Summary = .{};
     var sources: std.ArrayList(c.Source) = .empty;
     const crc_name = ".import-frames.crc";
@@ -259,11 +279,34 @@ pub fn importFiles(gpa: std.mem.Allocator, io: std.Io, paths: []const []const u8
         // Audio.
         t0 = std.Io.Timestamp.now(io, .awake);
         const amap = try std.fmt.allocPrint(arena, "0:{d}", .{a.index});
-        const pcm_bytes = try pipeChild(io, &.{ opts.ffmpeg, "-nostdin", "-v", "error", "-i", path, "-map", amap, "-vn", "-ac", "1", "-ar", "48000", "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1" }, &pcm_w.interface);
+        pcm_scratch.clearRetainingCapacity();
+        const pcm_bytes = try pipeChild(io, &.{ opts.ffmpeg, "-nostdin", "-v", "error", "-i", path, "-map", amap, "-vn", "-ac", "1", "-ar", "48000", "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1" }, &pcm_scratch.writer);
+        try pcm_w.interface.writeAll(pcm_scratch.written());
         sum.timing.audio_ns += elapsedNs(io, t0);
         if (pcm_bytes % 2 != 0) return error.OddPcmLength;
         const pcm_start = sum.pcm_samples;
         sum.pcm_samples += @intCast(pcm_bytes / 2);
+
+        // Fragments and perceptual features (M3).
+        if (opts.describe) {
+            t0 = std.Io.Timestamp.now(io, .awake);
+            const raw = pcm_scratch.written();
+            const samples = try gpa.alloc(i16, raw.len / 2);
+            defer gpa.free(samples);
+            for (samples, 0..) |*x, k| x.* = std.mem.readInt(i16, raw[k * 2 ..][0..2], .little);
+            var desc = try dsp.describeSourceI16(gpa, @intCast(i), hash, samples);
+            defer desc.deinit(gpa);
+            const base: i64 = @intCast(sum.feature_records);
+            for (desc.fragments) |f| {
+                var g = f;
+                if (g.features_ref >= 0) g.features_ref += base;
+                try c.jsonl.write(&frag_w.interface, g);
+                if (g.kind == .attack) sum.attack_fragments += 1 else sum.body_fragments += 1;
+            }
+            try feat_w.interface.writeAll(std.mem.sliceAsBytes(desc.features));
+            sum.feature_records += desc.features.len;
+            sum.timing.describe_ns += elapsedNs(io, t0);
+        }
 
         var src: c.Source = .{
             .source_id = @intCast(i),
@@ -326,13 +369,14 @@ pub fn importFiles(gpa: std.mem.Allocator, io: std.Io, paths: []const []const u8
     }
     try pcm_w.interface.flush();
     try pack_w.interface.flush();
+    try frag_w.interface.flush();
+    try feat_w.interface.flush();
 
     const manifest: c.Manifest = .{ .sources = sources.items };
     try manifest.validate();
     var doc: std.Io.Writer.Allocating = .init(arena);
     try c.jsonl.writeDocument(&doc.writer, manifest);
     try out.writeFile(io, .{ .sub_path = "manifest.json", .data = doc.written() });
-    try out.writeFile(io, .{ .sub_path = "fragments.jsonl", .data = "" });
     return sum;
 }
 
@@ -432,4 +476,28 @@ test "importing the tiny fixture's containers keeps samples and offsets" {
     }
     // PCM is bit-exact with the canonical WAVs.
     try std.testing.expectEqualSlices(i16, want.pcm, loaded.pcm);
+
+    // M3: every src0 kick and hat is indexed as an attack at its edge, and
+    // a second import gives byte-identical fragments and features.
+    const frags = try tmp.dir.readFileAlloc(io, "collection/fragments.jsonl", a, .unlimited);
+    const feats = try tmp.dir.readFileAlloc(io, "collection/perception.bin", a, .unlimited);
+    try std.testing.expect(sum.attack_fragments > 0 and sum.body_fragments > 0);
+    try std.testing.expectEqual(sum.feature_records * @sizeOf(dsp.body.Features), feats.len);
+    const with_frags = try c.engine.Loaded.parse(a, manifest_json, pcm, frags);
+    try with_frags.validate();
+    for ([_]Sample{ 4800, 14400, 24000, 33600 }) |edge| {
+        const found = for (with_frags.fragments) |f| {
+            if (f.source_id == 0 and f.kind == .attack and f.source_sample == edge) break true;
+        } else false;
+        try std.testing.expect(found);
+    }
+    for (with_frags.fragments) |f| {
+        try std.testing.expect(f.features_ref >= 0 and @as(usize, @intCast(f.features_ref)) < sum.feature_records);
+    }
+    const out2 = try std.fs.path.join(a, &.{ root, "collection2" });
+    _ = try importDir(gpa, io, media, out2, .{ .video = false });
+    const frags2 = try tmp.dir.readFileAlloc(io, "collection2/fragments.jsonl", a, .unlimited);
+    const feats2 = try tmp.dir.readFileAlloc(io, "collection2/perception.bin", a, .unlimited);
+    try std.testing.expectEqualStrings(frags, frags2);
+    try std.testing.expectEqualSlices(u8, feats, feats2);
 }

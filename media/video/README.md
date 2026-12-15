@@ -2,7 +2,7 @@
 
 | Piece | File | What it does |
 |---|---|---|
-| Importer | `tools/import/root.zig` | FFmpeg → `audio.pcm` (mono s16le 48 kHz), `frames.pack` (JPEG proxies) and `manifest.json` with PTS tables and stream offsets. `hackz index <media> --out <collection>`. |
+| Importer | `tools/import/root.zig` | FFmpeg → `audio.pcm` (mono s16le 48 kHz), `frames.pack` (JPEG proxies), `manifest.json` with PTS tables and stream offsets, plus `fragments.jsonl` / `perception.bin` from the shared extractor. `hackz index <media> --out <collection>`. |
 | JPEG decoder | `jpeg.zig` | Baseline JPEG → rgb24 with fixed scratch, no allocation per frame. |
 | Pack access | `pack.zig` | Proxy codec and size, byte ranges, frame-table checks. |
 | Timeline | `timeline.zig` | Render events → what is audible at each output sample. |
@@ -19,7 +19,7 @@ Each media file in the directory (sorted by name, `.wav` and common video contai
 2. The first audio stream is decoded to mono 48 kHz s16le and appended to `audio.pcm`. Its first sample is `source_sample` 0, and `audio_pts_origin` is the audio stream's start PTS rescaled to the video time base.
 3. The first video stream is decoded with `-copyts -fps_mode passthrough -enc_time_base:v demux`. Every decoded frame keeps its original PTS. No frame is duplicated or dropped to fill a gap. The frames are scaled to fit the proxy size, letterboxed, and encoded as baseline JPEG (`mjpeg`, `-q:v 5`, yuvj420p). A `tee` output writes the JPEG stream to `frames.pack` and a `framecrc` listing of the same packets. The listing gives each frame's PTS and byte length, so the table needs no JPEG parsing. The importer checks that every range starts with SOI and ends with EOI, and that PTS strictly increase.
 
-`fragments.jsonl` is written empty. Descriptors come from the shared extractor (M3).
+**Descriptors (M3).** Each source's PCM goes through `dsp.describeSourceI16`. That is lane B's shared causal extractor, the same code the engine runs live. Attack and body fragments are appended to `fragments.jsonl`. Their `dsp.body.Features` records are packed into `perception.bin`, and each `features_ref` is offset by the running record count. Reimporting identical media gives byte-identical `fragments.jsonl` and `perception.bin` (unit test, and checked on the ten-minute long fixture). `--no-describe` skips this step. The ten-minute long fixture indexes in 12 s (ReleaseFast, 4 cores): 1,210 attack and 75,198 body fragments, 12 MB of `perception.bin` and 62 MB of `fragments.jsonl`.
 
 Known limits: an audio stream with timestamp gaps is concatenated without filling the gaps. The importer does not escape `:`, `|` or `[` in the output path that it passes to FFmpeg's `tee`.
 
