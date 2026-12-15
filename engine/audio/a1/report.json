@@ -1,0 +1,116 @@
+{
+  "version": 1,
+  "commit": "63159db",
+  "machine": {
+    "os": "linux",
+    "arch": "x86_64",
+    "cpu": "emeraldrapids",
+    "zig_version": "0.17.1"
+  },
+  "mode": "bench",
+  "seed": 45418945408008193,
+  "inputs": [],
+  "percentiles": [
+    {
+      "name": "onset_error_soak",
+      "clock": "simulated",
+      "count": 998,
+      "p50": 0,
+      "p95": 79,
+      "p99": 119,
+      "max": 232
+    },
+    {
+      "name": "attack_slack_soak",
+      "clock": "simulated",
+      "count": 784,
+      "p50": 165,
+      "p95": 211,
+      "p99": 215,
+      "max": 216
+    },
+    {
+      "name": "callback_ns_idle",
+      "clock": "wall",
+      "count": 22839,
+      "p50": 1100,
+      "p95": 6852,
+      "p99": 16727,
+      "max": 101771
+    },
+    {
+      "name": "attack_slack_wall_idle",
+      "clock": "simulated",
+      "count": 120,
+      "p50": 184,
+      "p95": 214,
+      "p99": 216,
+      "max": 216
+    },
+    {
+      "name": "callback_ns_loaded",
+      "clock": "wall",
+      "count": 22839,
+      "p50": 960,
+      "p95": 5632,
+      "p99": 13634,
+      "max": 204378
+    },
+    {
+      "name": "attack_slack_wall_loaded",
+      "clock": "simulated",
+      "count": 111,
+      "p50": 104,
+      "p95": 210,
+      "p99": 216,
+      "max": 216
+    }
+  ],
+  "misses": {
+    "late_attacks": 0,
+    "late_bodies": 0,
+    "fallbacks": 0,
+    "underruns": 0,
+    "frame_misses": 0
+  },
+  "evidence": [
+    "a1_trials.jsonl"
+  ],
+  "checks": [
+    {
+      "name": "a1_exact_placement_simulated",
+      "status": "pass",
+      "detail": "every attack at actual == due across 64 offsets, 3 sounds, 6 handoffs"
+    },
+    {
+      "name": "a1_bounded_fallback",
+      "status": "pass",
+      "detail": "every missed deadline played the preselected fallback at the due sample"
+    },
+    {
+      "name": "a1_stale_never_plays",
+      "status": "pass",
+      "detail": "late results named a different sound; output matched the fallback bit for bit"
+    },
+    {
+      "name": "a1_trace_explains_output",
+      "status": "pass",
+      "detail": "1000-hit soak output equals the reference render of its events, bit for bit"
+    },
+    {
+      "name": "a1_threaded_handoff_exact",
+      "status": "pass",
+      "detail": "real worker thread: every attack at its due sample or its fallback, output equals the trace"
+    },
+    {
+      "name": "device_timing",
+      "status": "unverified",
+      "detail": "no Mac runner: Core Audio adapter and callback p99 < 0.4 ms not measured on the reference machine"
+    },
+    {
+      "name": "onset_detection_recorded_input",
+      "status": "unverified",
+      "detail": "trigger exercised on generated hits only"
+    }
+  ]
+}
