@@ -3,6 +3,7 @@
 //! reports/search/C1.md for why no approximate index is needed yet.
 //!
 //!   var coll = try Collection.build(gpa, fragments, manifest.sources);
+//!   var out: [64]Candidate = undefined; // scratchLen: 2k for the default f16 path
 //!   const res = try coll.search(.body, .{ .vector = v, .k = 32, .active_groups = q.active_groups, .deadline = dl }, &out);
 //!   // out[0..res.len] best first; res.complete is false after a deadline.
 //!
@@ -22,6 +23,7 @@ pub const Deadline = scan.Deadline;
 pub const Request = scan.Request;
 pub const Result = scan.Result;
 pub const max_k = scan.max_k;
+pub const scratchLen = scan.scratchLen;
 
 /// One immutable generation: an attack index and a body index, each its
 /// own search space (spec §4).
@@ -95,7 +97,7 @@ test "tiny fixture: top-1 attack equals the fixture's exact nearest" {
     var coll = try Collection.build(gpa, frags, &sources);
     defer coll.deinit(gpa);
 
-    var out: [4]c.Candidate = undefined;
+    var out: [8]c.Candidate = undefined;
     for (tiny.queries()) |q| {
         const res = try coll.searchQuery(&q, 4, .none, &out);
         try testing.expect(res.complete);
@@ -139,7 +141,7 @@ fn bruteForce(gpa: std.mem.Allocator, ix: *const Index, req: Request) ![]c.Candi
     return all.toOwnedSlice(gpa);
 }
 
-test "SIMD scan, scalar reference and brute force agree bitwise" {
+test "SIMD scans, scalar reference and brute force agree bitwise" {
     const gpa = testing.allocator;
     var corpus = try smallCorpus();
     defer corpus.deinit(gpa);
@@ -150,26 +152,31 @@ test "SIMD scan, scalar reference and brute force agree bitwise" {
     const ks = [_]usize{ 1, 7, 32, 200 };
     var a: [max_k]c.Candidate = undefined;
     var b: [max_k]c.Candidate = undefined;
+    var h: [2 * max_k]c.Candidate = undefined;
     for ([_]c.Kind{ .attack, .body }) |kind| {
         const ix = coll.get(kind);
-        var rm = try scan.RowMajor.init(gpa, ix);
-        defer rm.deinit(gpa);
         const qs = try synthetic.queries(gpa, corpus, kind, 24, 99);
         defer gpa.free(qs);
         const dims = kind.dims();
         for (0..qs.len / dims) |qi| {
             for (masks) |m| for (ks) |k| {
-                const req: Request = .{ .event_id = qi, .vector = qs[qi * dims ..][0..dims], .k = k, .active_groups = .{ .bits = m } };
+                var req: Request = .{ .event_id = qi, .vector = qs[qi * dims ..][0..dims], .k = k, .active_groups = .{ .bits = m }, .precision = .f32 };
                 const ra = try scan.search(ix, req, &a);
-                const rb = try scan.searchRowMajor(&rm, req, &b);
+                const rb = try scan.searchRowMajor(ix, req, &b);
+                req.precision = .f16_rerank;
+                const rh = try scan.search(ix, req, &h);
                 const want = try bruteForce(gpa, ix, req);
                 defer gpa.free(want);
                 try testing.expect(ra.complete and rb.complete);
                 try testing.expectEqual(want.len, ra.len);
                 try testing.expectEqual(want.len, rb.len);
-                for (want, a[0..ra.len], b[0..rb.len]) |w, x, y| {
+                // On this corpus f16 rounding never pushes a true top-k
+                // row out of the 2k shortlist, so the rerank is exact too.
+                try testing.expectEqual(want.len, rh.len);
+                for (want, a[0..ra.len], b[0..rb.len], h[0..rh.len]) |w, x, y, z| {
                     try testing.expect(w.eql(x));
                     try testing.expect(w.eql(y));
+                    try testing.expect(w.eql(z));
                     try testing.expect(req.active_groups.has(@intCast(ix.rows[ix.rowAt(x.source_id, x.source_sample).?].group)));
                 }
             };
@@ -188,10 +195,10 @@ test "ties break by fragment ID" {
     }
     var ix = try Index.build(gpa, .attack, &frags, &src);
     defer ix.deinit(gpa);
-    var out: [5]c.Candidate = undefined;
+    var out: [10]c.Candidate = undefined;
     const res = try scan.search(&ix, .{ .vector = &v, .k = 5 }, &out);
     try testing.expectEqual(@as(usize, 5), res.len);
-    for (out, 0..) |cand, i| try testing.expectEqual(@as(u64, 961 + i), cand.fragment_id.value);
+    for (out[0..5], 0..) |cand, i| try testing.expectEqual(@as(u64, 961 + i), cand.fragment_id.value);
 }
 
 const CountDown = struct {
@@ -215,7 +222,7 @@ test "an expired deadline returns the best of the rows scanned so far" {
 
     var cd: CountDown = .{ .left = 1 };
     var out: [32]c.Candidate = undefined;
-    const res = try scan.search(&ix, .{ .vector = qs, .k = 32, .deadline = .{ .ctx = &cd, .expiredFn = CountDown.expired } }, &out);
+    const res = try scan.search(&ix, .{ .vector = qs, .k = 32, .precision = .f32, .deadline = .{ .ctx = &cd, .expiredFn = CountDown.expired } }, &out);
     try testing.expect(!res.complete);
     try testing.expectEqual(@as(usize, 2 * scan.deadline_check_rows), res.rows_scanned);
 
@@ -223,7 +230,7 @@ test "an expired deadline returns the best of the rows scanned so far" {
     var prefix = try Index.build(gpa, .body, corpus.fragments[0 .. 2 * scan.deadline_check_rows], corpus.sources);
     defer prefix.deinit(gpa);
     var want: [32]c.Candidate = undefined;
-    const full = try scan.search(&prefix, .{ .vector = qs, .k = 32 }, &want);
+    const full = try scan.search(&prefix, .{ .vector = qs, .k = 32, .precision = .f32 }, &want);
     try testing.expect(full.complete);
     for (want[0..full.len], out[0..res.len]) |w, x| try testing.expect(w.eql(x));
 }
@@ -236,7 +243,7 @@ test "continuation lookup scores the same distance as the scan" {
     defer coll.deinit(gpa);
     const qs = try synthetic.queries(gpa, corpus, .body, 1, 11);
     defer gpa.free(qs);
-    var out: [8]c.Candidate = undefined;
+    var out: [16]c.Candidate = undefined;
     const res = try coll.search(.body, .{ .vector = qs, .k = 8 }, &out);
     for (out[0..res.len]) |cand| {
         const row = coll.body.rowAt(cand.source_id, cand.source_sample).?;
@@ -270,7 +277,9 @@ test "build rejects bad input" {
     defer ix.deinit(gpa);
     var out: [2]c.Candidate = undefined;
     try testing.expectError(error.WrongDims, scan.search(&ix, .{ .vector = &zero32, .k = 1 }, &out));
-    try testing.expectError(error.BadK, scan.search(&ix, .{ .vector = &zero12, .k = 3 }, &out));
+    try testing.expectError(error.BadK, scan.search(&ix, .{ .vector = &zero12, .k = 3, .precision = .f32 }, &out));
+    try testing.expectError(error.BadK, scan.search(&ix, .{ .vector = &zero12, .k = 2 }, &out));
+    _ = try scan.search(&ix, .{ .vector = &zero12, .k = 1 }, &out);
     try testing.expectError(error.BadK, scan.search(&ix, .{ .vector = &zero12, .k = 0 }, &out));
 }
 
@@ -278,7 +287,7 @@ test "empty index returns nothing" {
     const gpa = testing.allocator;
     var ix = try Index.build(gpa, .body, &.{}, &.{});
     defer ix.deinit(gpa);
-    var out: [1]c.Candidate = undefined;
+    var out: [2]c.Candidate = undefined;
     const res = try scan.search(&ix, .{ .vector = &zero32, .k = 1 }, &out);
     try testing.expectEqual(@as(usize, 0), res.len);
     try testing.expect(res.complete);
@@ -297,7 +306,7 @@ test "recall harness: the retrieval metric as scorer is always recalled first" {
             return scan.distance(.l2sq, stored, q);
         }
     };
-    var out: [32]c.Candidate = undefined;
+    var out: [64]c.Candidate = undefined;
     const r = try recall.winnerRecall(&coll.body, qs, 32, .all, Self{}, &out);
     try testing.expectEqual(@as(usize, 10), r.total);
     try testing.expectEqual(@as(usize, 10), r.top1);
@@ -306,4 +315,24 @@ test "recall harness: the retrieval metric as scorer is always recalled first" {
     defer proxy.deinit(gpa);
     const p = try recall.winnerRecall(&coll.body, qs, 32, .all, proxy, &out);
     try testing.expectEqual(@as(usize, 10), p.total);
+}
+
+test "values outside f16 range fall back to the f32 scan" {
+    const gpa = testing.allocator;
+    const src = [_]c.Source{.{ .source_id = 0, .path = "", .hash = "", .pcm_start = 0, .pcm_end = 1, .time_base = .{ .num = 1, .den = 1 }, .audio_pts_origin = 0, .video_pts_origin = 0 }};
+    var big: [12]f32 = @splat(0);
+    big[0] = 1e6;
+    const small: [12]f32 = @splat(0.25);
+    const frags = [_]c.Fragment{
+        .{ .fragment_id = .{ .value = 1 }, .source_id = 0, .kind = .attack, .source_sample = 0, .vector = .init(&big) },
+        .{ .fragment_id = .{ .value = 2 }, .source_id = 0, .kind = .attack, .source_sample = 1, .vector = .init(&small) },
+    };
+    var ix = try Index.build(gpa, .attack, &frags, &src);
+    defer ix.deinit(gpa);
+    try testing.expect(!ix.half_ok);
+    var out: [4]c.Candidate = undefined;
+    const res = try scan.search(&ix, .{ .vector = &big, .k = 2 }, &out);
+    try testing.expectEqual(@as(usize, 2), res.len);
+    try testing.expectEqual(@as(u64, 1), out[0].fragment_id.value);
+    try testing.expectEqual(@as(f32, 0), out[0].retrieval_distance);
 }

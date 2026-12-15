@@ -109,7 +109,19 @@ fn flushIndex(ix: *const Index) void {
     flush(std.mem.sliceAsBytes(ix.block_groups));
 }
 
-const Variant = enum { scalar, simd, simd_deadline, simd_cold, simd_group_1of8, simd_group_4of8, continuation };
+/// scalar: row-major f32 reference. f32_*: blocked f32 SIMD (exact).
+/// f16_*: blocked f16 SIMD scan + f32 rerank of a 2k shortlist (default).
+const Variant = enum {
+    scalar,
+    f32_warm,
+    f32_cold,
+    f16_warm,
+    f16_cold,
+    f16_deadline,
+    f16_group_1of8,
+    f16_group_4of8,
+    continuation,
+};
 
 const Row = struct {
     kind: c.Kind,
@@ -122,7 +134,6 @@ const Row = struct {
 fn runVariant(
     gpa: std.mem.Allocator,
     ix: *const Index,
-    rm: *const scan.RowMajor,
     qs: []const f32,
     variant: Variant,
 ) !Row {
@@ -130,18 +141,19 @@ fn runVariant(
     const nq_avail = qs.len / dims;
     const n: usize = switch (variant) {
         .scalar => scalar_queries,
-        .simd_cold => cold_queries,
+        .f32_cold, .f16_cold => cold_queries,
         else => warm_queries,
     };
     const ns = try gpa.alloc(u64, n);
     defer gpa.free(ns);
-    var out: [k]c.Candidate = undefined;
+    var out: [k * scan.shortlist_factor]c.Candidate = undefined;
     var scanned: usize = 0;
     var pruned: usize = 0;
     var sink: f32 = 0;
 
     // Warm the caches and branch predictors first (except for cold runs).
-    if (variant != .simd_cold) for (0..100) |i| {
+    const cold = variant == .f32_cold or variant == .f16_cold;
+    if (!cold) for (0..100) |i| {
         const q = qs[(i % nq_avail) * dims ..][0..dims];
         _ = try scan.search(ix, .{ .vector = q, .k = k }, &out);
     };
@@ -150,29 +162,32 @@ fn runVariant(
         const q = qs[(i % nq_avail) * dims ..][0..dims];
         var req: scan.Request = .{ .event_id = i, .vector = q, .k = k };
         var wd: WallDeadline = undefined;
-        if (variant == .simd_cold) flushIndex(ix);
+        if (cold) flushIndex(ix);
         const t0 = now();
         switch (variant) {
             .scalar => {
-                const r = try scan.searchRowMajor(rm, req, &out);
+                const r = try scan.searchRowMajor(ix, req, &out);
                 scanned += r.rows_scanned;
             },
-            .simd, .simd_cold => {
+            .f32_warm, .f32_cold, .f16_warm, .f16_cold => {
+                if (variant == .f32_warm or variant == .f32_cold) req.precision = .f32;
                 const r = try scan.search(ix, req, &out);
                 scanned += r.rows_scanned;
                 pruned += r.rows_pruned;
             },
-            .simd_deadline => {
+            .f16_deadline => {
                 wd = .{ .at = t0 + 10 * std.time.ns_per_ms };
                 req.deadline = .{ .ctx = &wd, .expiredFn = WallDeadline.expired };
                 const r = try scan.search(ix, req, &out);
                 std.debug.assert(r.complete);
                 scanned += r.rows_scanned;
+                pruned += r.rows_pruned;
             },
-            .simd_group_1of8, .simd_group_4of8 => {
-                req.active_groups = .{ .bits = if (variant == .simd_group_1of8) 0b1 else 0b1010_1010 };
+            .f16_group_1of8, .f16_group_4of8 => {
+                req.active_groups = .{ .bits = if (variant == .f16_group_1of8) 0b1 else 0b1010_1010 };
                 const r = try scan.search(ix, req, &out);
                 scanned += r.rows_scanned;
+                pruned += r.rows_pruned;
             },
             .continuation => {
                 const row: u32 = @intCast((i * 7919) % ix.len);
@@ -196,26 +211,51 @@ fn runVariant(
     };
 }
 
-/// Queries on which the SIMD kernel differs from the scalar reference.
-fn mismatches(ix: *const Index, rm: *const scan.RowMajor, qs: []const f32, n: usize) !usize {
+const Agreement = struct {
+    /// Queries where the f32 SIMD result differs from the reference.
+    f32_differs: usize = 0,
+    /// Queries where the f16+rerank result differs from the reference.
+    f16_differs: usize = 0,
+    /// Exact top-k rows the f16 path returned, and how many it could have.
+    f16_hits: usize = 0,
+    f16_total: usize = 0,
+    queries: usize = 0,
+};
+
+fn sameList(a: []const c.Candidate, b: []const c.Candidate) bool {
+    if (a.len != b.len) return false;
+    for (a, b) |x, y| if (!x.eql(y)) return false;
+    return true;
+}
+
+/// Compare both SIMD paths with the scalar reference, over three group masks.
+fn agreement(ix: *const Index, qs: []const f32, n: usize) !Agreement {
+    var ref: [k]c.Candidate = undefined;
     var a: [k]c.Candidate = undefined;
-    var b: [k]c.Candidate = undefined;
-    var bad: usize = 0;
+    var h: [k * scan.shortlist_factor]c.Candidate = undefined;
+    var ag: Agreement = .{ .queries = n };
     const dims = ix.dims;
+    const masks = [_]u64{ ~@as(u64, 0), 0b1, 0b1010_1010 };
     for (0..n) |i| {
         const q = qs[i * dims ..][0..dims];
-        const masks = [_]u64{ ~@as(u64, 0), 0b1, 0b1010_1010 };
-        const m = masks[i % masks.len];
-        const req: scan.Request = .{ .vector = q, .k = k, .active_groups = .{ .bits = m } };
+        var req: scan.Request = .{ .vector = q, .k = k, .active_groups = .{ .bits = masks[i % masks.len] }, .precision = .f32 };
+        const rr = try scan.searchRowMajor(ix, req, &ref);
         const ra = try scan.search(ix, req, &a);
-        const rb = try scan.searchRowMajor(rm, req, &b);
-        var same = ra.len == rb.len;
-        if (same) for (a[0..ra.len], b[0..rb.len]) |x, y| {
-            if (!x.eql(y)) same = false;
-        };
-        bad += @intFromBool(!same);
+        req.precision = .f16_rerank;
+        const rh = try scan.search(ix, req, &h);
+        ag.f32_differs += @intFromBool(!sameList(ref[0..rr.len], a[0..ra.len]));
+        ag.f16_differs += @intFromBool(!sameList(ref[0..rr.len], h[0..rh.len]));
+        ag.f16_total += rr.len;
+        for (ref[0..rr.len]) |x| {
+            for (h[0..rh.len]) |y| {
+                if (x.fragment_id.value == y.fragment_id.value) {
+                    ag.f16_hits += 1;
+                    break;
+                }
+            }
+        }
     }
-    return bad;
+    return ag;
 }
 
 fn us(ns: f64) f64 {
@@ -247,25 +287,30 @@ pub fn main(init: std.process.Init) !void {
 
     var rows: std.ArrayList(Row) = .empty;
     defer rows.deinit(gpa);
-    var exact_bad: usize = 0;
-    var recalls: [2]search.recall.Recall = undefined;
+    var ags: [2]Agreement = undefined;
+    var body_recall: search.recall.Recall = .{};
 
     for ([_]c.Kind{ .attack, .body }, 0..) |kind, ki| {
         const ix = coll.get(kind);
-        var rm = try scan.RowMajor.init(gpa, ix);
-        defer rm.deinit(gpa);
         const qs = try search.synthetic.queries(gpa, corpus, kind, warm_queries, seed ^ 0xB0D7 ^ ki);
         defer gpa.free(qs);
 
-        for (std.enums.values(Variant)) |v| try rows.append(gpa, try runVariant(gpa, ix, &rm, qs, v));
-        exact_bad += try mismatches(ix, &rm, qs, 300);
+        for (std.enums.values(Variant)) |v| try rows.append(gpa, try runVariant(gpa, ix, qs, v));
+        ags[ki] = try agreement(ix, qs, 600);
 
-        var proxy = try search.synthetic.ProxyPerceptual.init(gpa, ix.len, ix.dims, seed ^ 0x9E5C, if (kind == .body) 0.3 else 0.01);
-        defer proxy.deinit(gpa);
-        const held_out = try search.synthetic.queries(gpa, corpus, kind, recall_queries, seed ^ 0x4E1D ^ ki);
-        defer gpa.free(held_out);
-        var out: [k]c.Candidate = undefined;
-        recalls[ki] = try search.recall.winnerRecall(ix, held_out, k, .all, proxy, &out);
+        // Attack vectors are scaled so that L1 *is* the attack score
+        // (spec §4-5): the perceptual winner is the L1 nearest by
+        // construction. Bodies are reranked by separate perceptual
+        // features; until perception lands them, a proxy scorer
+        // exercises the harness.
+        if (kind == .body) {
+            var proxy = try search.synthetic.ProxyPerceptual.init(gpa, ix.len, ix.dims, seed ^ 0x9E5C, 0.3);
+            defer proxy.deinit(gpa);
+            const held_out = try search.synthetic.queries(gpa, corpus, kind, recall_queries, seed ^ 0x4E1D ^ ki);
+            defer gpa.free(held_out);
+            var out: [k * scan.shortlist_factor]c.Candidate = undefined;
+            body_recall = try search.recall.winnerRecall(ix, held_out, k, .all, proxy, &out);
+        }
     }
 
     // Table.
@@ -275,24 +320,28 @@ pub fn main(init: std.process.Init) !void {
             @tagName(r.kind), @tagName(r.variant), r.stats.count, us(r.stats.p50), us(r.stats.p95), us(r.stats.p99), us(r.stats.max), r.rows_scanned, if (r.rows_scanned > 0) 100 * r.rows_pruned / r.rows_scanned else 0,
         });
     }
-    try w.print("\nmemory: attack index {d:.2} MB (scan {d:.2} MB), body index {d:.2} MB (scan {d:.2} MB)\n", .{
-        mb(coll.attack.bytes()), mb(coll.attack.scanBytes()), mb(coll.body.bytes()), mb(coll.body.scanBytes()),
+    try w.print("\nmemory: attack index {d:.2} MB (f32 scan {d:.2} MB, f16 scan {d:.2} MB), body index {d:.2} MB (f32 scan {d:.2} MB, f16 scan {d:.2} MB)\n", .{
+        mb(coll.attack.bytes()), mb(coll.attack.scanBytes()), mb(coll.attack.halfScanBytes()),
+        mb(coll.body.bytes()),   mb(coll.body.scanBytes()),   mb(coll.body.halfScanBytes()),
     });
-    try w.print("exactness: {d} of {d} queries differ between SIMD and scalar reference\n", .{ exact_bad, 600 });
-    for ([_]c.Kind{ .attack, .body }, recalls) |kind, r| {
-        try w.print("recall (proxy scorer, {s}): perceptual winner in top {d} for {d}/{d} = {d:.1}%, first for {d}\n", .{
-            @tagName(kind), k, r.hits, r.total, 100 * r.rate(), r.top1,
+    for ([_]c.Kind{ .attack, .body }, ags) |kind, ag| {
+        try w.print("exactness ({s}): f32 SIMD differs from reference on {d}/{d} queries; f16+rerank differs on {d}/{d}, exact top-{d} recall {d:.3}%\n", .{
+            @tagName(kind), ag.f32_differs, ag.queries, ag.f16_differs, ag.queries, k, 100 * @as(f64, @floatFromInt(ag.f16_hits)) / @as(f64, @floatFromInt(ag.f16_total)),
         });
     }
+    try w.print("recall (body, PROXY scorer, harness check only): perceptual winner in top {d} for {d}/{d} = {d:.1}%, first for {d}\n", .{
+        k, body_recall.hits, body_recall.total, 100 * body_recall.rate(), body_recall.top1,
+    });
 
     // Verdict for this machine. Search alone must leave room for feature
     // extraction and handoff inside the 1 ms budget.
-    const body_warm = find(rows.items, .body, .simd).stats;
-    const body_cold = find(rows.items, .body, .simd_cold).stats;
-    const attack_cold = find(rows.items, .attack, .simd_cold).stats;
+    const body_warm = find(rows.items, .body, .f16_warm).stats;
+    const body_cold = find(rows.items, .body, .f16_cold).stats;
+    const attack_cold = find(rows.items, .attack, .f16_cold).stats;
     const worst_p99 = @max(body_cold.p99, attack_cold.p99, body_warm.p99);
-    try w.print("\nverdict: worst search p99 {d:.1} us = {d:.0}% of the 1 ms integrated budget -> {s}\n", .{
-        us(worst_p99), 100 * worst_p99 / budget_ns, if (worst_p99 < budget_ns / 2) "keep exact search" else if (worst_p99 < budget_ns) "exact fits, little headroom" else "exact misses; try bounded HNSW",
+    try w.print("\nverdict (search alone, f16+rerank, 120k rows): warm body p99 {d:.0} us, cold body p99 {d:.0} us, cold attack p99 {d:.0} us; worst = {d:.0}% of the 1 ms integrated budget: {s}\n", .{
+        us(body_warm.p99),                                                                                                                                                                               us(body_cold.p99), us(attack_cold.p99), 100 * worst_p99 / budget_ns,
+        if (worst_p99 < budget_ns / 2) "fits with half the budget left" else if (worst_p99 < budget_ns) "fits, under half the budget left for features and handoff" else "exceeds 1 ms on this machine",
     });
     try w.flush();
 
@@ -310,19 +359,24 @@ pub fn main(init: std.process.Init) !void {
     });
     const checks = [_]c.run_report.Check{
         .{
-            .name = "search_exact_equals_reference",
-            .status = if (exact_bad == 0) .pass else .fail,
-            .detail = try std.fmt.allocPrint(arena, "{d} of 600 synthetic queries differ (k={d}, three group masks)", .{ exact_bad, k }),
+            .name = "search_f32_simd_equals_reference",
+            .status = if (ags[0].f32_differs + ags[1].f32_differs == 0) .pass else .fail,
+            .detail = try std.fmt.allocPrint(arena, "attack {d}/600, body {d}/600 synthetic queries differ (k={d}, three group masks)", .{ ags[0].f32_differs, ags[1].f32_differs, k }),
+        },
+        .{
+            .name = "search_f16_rerank_exact_recall",
+            .status = if (ags[0].f16_hits == ags[0].f16_total and ags[1].f16_hits == ags[1].f16_total) .pass else .fail,
+            .detail = try std.fmt.allocPrint(arena, "exact top-{d} rows returned: attack {d}/{d}, body {d}/{d} (synthetic)", .{ k, ags[0].f16_hits, ags[0].f16_total, ags[1].f16_hits, ags[1].f16_total }),
         },
         .{
             .name = "search_p99_half_budget",
             .status = if (worst_p99 < budget_ns / 2) .pass else .fail,
-            .detail = try std.fmt.allocPrint(arena, "worst exact SIMD p99 {d:.1} us (warm and cold, 120k rows) on this machine; limit 500 us so features and handoff keep half of 1 ms", .{us(worst_p99)}),
+            .detail = try std.fmt.allocPrint(arena, "worst f16+rerank p99 {d:.1} us (warm and cold, 120k rows) on this machine; limit 500 us so features and handoff keep half of 1 ms", .{us(worst_p99)}),
         },
         .{
             .name = "perceptual_winner_recall_top32",
             .status = .unverified,
-            .detail = try std.fmt.allocPrint(arena, "proxy scorer only (attack {d:.1}%, body {d:.1}%); needs perception's exhaustive scorer and real held-out queries", .{ 100 * recalls[0].rate(), 100 * recalls[1].rate() }),
+            .detail = try std.fmt.allocPrint(arena, "attack: winner is the L1 nearest by construction (spec §4); body: proxy scorer only ({d:.1}%), needs perception's exhaustive scorer and real held-out queries", .{100 * body_recall.rate()}),
         },
         .{
             .name = "integrated_feature_search_handoff_1ms",

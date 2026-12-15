@@ -52,6 +52,16 @@ pub const Index = struct {
     len: u32,
     /// `blocks * dims * block_rows` floats, dimension-major per block.
     vectors: []align(64) f32,
+    /// The same vectors rounded to f16, same layout. Half the bytes for
+    /// the bandwidth-bound scan; `exact` reranks its shortlist.
+    half: []align(64) f16,
+    /// Row-major f32 copy (`len * dims`): the scalar reference scans it
+    /// and the half-precision path reranks from it (two cache lines per
+    /// row instead of `dims`).
+    exact: []f32,
+    /// False if any value lies outside the f16 range; half-precision
+    /// searches then fall back to the f32 scan.
+    half_ok: bool,
     /// One entry per real row, in row order.
     rows: []RowInfo,
     /// OR of `1 << group` over the rows of each block. A block whose bits
@@ -67,13 +77,19 @@ pub const Index = struct {
 
     /// Bytes resident for this generation.
     pub fn bytes(self: *const Index) usize {
-        return self.vectors.len * @sizeOf(f32) + self.rows.len * @sizeOf(RowInfo) +
+        return self.vectors.len * @sizeOf(f32) + self.half.len * @sizeOf(f16) +
+            self.exact.len * @sizeOf(f32) + self.rows.len * @sizeOf(RowInfo) +
             self.block_groups.len * @sizeOf(u64) + self.by_position.len * @sizeOf(u32);
     }
 
-    /// Bytes the scan streams per query (vectors only).
+    /// Bytes the f32 scan streams per query (vectors only).
     pub fn scanBytes(self: *const Index) usize {
         return self.vectors.len * @sizeOf(f32);
+    }
+
+    /// Bytes the half-precision scan streams per query.
+    pub fn halfScanBytes(self: *const Index) usize {
+        return self.half.len * @sizeOf(f16);
     }
 
     /// Build from fragments of one kind. `sources` supplies each source's
@@ -97,6 +113,10 @@ pub const Index = struct {
         const vectors = try gpa.alignedAlloc(f32, .@"64", nblocks * dims * block_rows);
         errdefer gpa.free(vectors);
         @memset(vectors, std.math.nan(f32));
+        const half = try gpa.alignedAlloc(f16, .@"64", vectors.len);
+        errdefer gpa.free(half);
+        const exact = try gpa.alloc(f32, n * dims);
+        errdefer gpa.free(exact);
         const rows = try gpa.alloc(RowInfo, n);
         errdefer gpa.free(rows);
         const block_groups = try gpa.alloc(u64, nblocks);
@@ -119,6 +139,7 @@ pub const Index = struct {
             const lane = r % block_rows;
             const base = b * dims * block_rows;
             for (f.vector.slice(), 0..) |x, d| vectors[base + d * block_rows + lane] = x;
+            @memcpy(exact[r * dims ..][0..dims], f.vector.slice());
             block_groups[b] |= @as(u64, 1) << @intCast(group);
             by_position[r] = @intCast(r);
             r += 1;
@@ -133,6 +154,12 @@ pub const Index = struct {
                 return x.source_sample < y.source_sample;
             }
         };
+        var half_ok = true;
+        for (half, vectors) |*h, x| {
+            h.* = @floatCast(x);
+            if (std.math.isInf(h.*)) half_ok = false;
+        }
+
         std.mem.sort(u32, by_position, Ctx{ .rows = rows }, Ctx.lessThan);
         for (1..@max(n, 1)) |i| {
             const x = rows[by_position[i]];
@@ -145,6 +172,9 @@ pub const Index = struct {
             .dims = dims,
             .len = @intCast(n),
             .vectors = vectors,
+            .half = half,
+            .exact = exact,
+            .half_ok = half_ok,
             .rows = rows,
             .block_groups = block_groups,
             .by_position = by_position,
@@ -153,6 +183,8 @@ pub const Index = struct {
 
     pub fn deinit(self: *Index, gpa: std.mem.Allocator) void {
         gpa.free(self.vectors);
+        gpa.free(self.half);
+        gpa.free(self.exact);
         gpa.free(self.rows);
         gpa.free(self.block_groups);
         gpa.free(self.by_position);

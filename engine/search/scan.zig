@@ -1,13 +1,22 @@
 //! Exact nearest-neighbour scans: Search(kind, vector, active groups, k,
 //! deadline) into caller-owned storage (spec §4).
 //!
-//! Two kernels return identical results:
+//! Kernels:
 //!
-//!   * `searchRowMajor` scans a contiguous row-major copy of the vectors
-//!     with scalar code. It is the reference.
-//!   * `search` scans the blocked index (index.zig) with `@Vector` SIMD,
-//!     skips blocks whose source groups are all inactive and checks the
-//!     deadline every `deadline_check_rows` rows.
+//!   * `searchRowMajor` scans the contiguous row-major f32 vectors with
+//!     scalar code. It is the reference.
+//!   * `search` with `.precision = .f32` scans the blocked index
+//!     (index.zig) with `@Vector` SIMD. Identical results to the reference.
+//!   * `search` with `.precision = .f16_rerank` (default) scans the f16
+//!     copy, which halves the bytes of a bandwidth-bound scan, keeps a
+//!     shortlist of `shortlist_factor * k`, then recomputes those
+//!     distances in f32 from the row-major copy. Candidate distances are
+//!     exact; the set equals the exact top k unless f16 rounding pushes
+//!     a true top-k row out of the shortlist (measured by bench/search).
+//!
+//! Both SIMD paths skip blocks whose source groups are all inactive,
+//! abandon a block once partial sums exceed the k-th distance, and check
+//! the deadline every `deadline_check_rows` rows.
 //!
 //! Metric: L1 for attacks, L2 for bodies (spec §4). Bodies are ranked by
 //! squared L2 and `retrieval_distance` is its square root. Ties break by
@@ -68,6 +77,11 @@ pub fn metricOf(kind: c.Kind) Metric {
     };
 }
 
+pub const Precision = enum { f32, f16_rerank };
+
+/// Shortlist size of the f16 scan, as a multiple of k.
+pub const shortlist_factor = 2;
+
 /// Inputs shared by every kernel.
 pub const Request = struct {
     event_id: c.EventId = 0,
@@ -75,14 +89,22 @@ pub const Request = struct {
     active_groups: c.GroupMask = .all,
     k: usize,
     deadline: Deadline = .none,
+    precision: Precision = .f16_rerank,
 };
 
 pub const Error = error{ WrongDims, BadK };
 
-fn check(index: *const Index, req: Request, out: []c.Candidate) Error!usize {
+/// Candidates `out` must hold for `req`: k, or the f16 shortlist.
+pub fn scratchLen(req: Request) usize {
+    return switch (req.precision) {
+        .f32 => req.k,
+        .f16_rerank => @min(req.k * shortlist_factor, max_k * shortlist_factor),
+    };
+}
+
+fn check(index: *const Index, req: Request, out: []c.Candidate) Error!void {
     if (req.vector.len != index.dims) return error.WrongDims;
-    if (req.k == 0 or req.k > max_k or req.k > out.len) return error.BadK;
-    return req.k;
+    if (req.k == 0 or req.k > max_k or scratchLen(req) > out.len) return error.BadK;
 }
 
 /// Running best-k list kept sorted in the caller's buffer.
@@ -155,28 +177,60 @@ pub fn reportedDistance(kind: c.Kind, a: []const f32, b: []const f32) f32 {
 // ---------------------------------------------------------------------------
 // SIMD kernel over the blocked index.
 
-/// Exact top-k by SIMD scan. Writes `out[0..result.len]`.
+/// Top-k by SIMD scan. Writes `out[0..result.len]`, best first. With
+/// `.f16_rerank`, `out` is also the shortlist scratch: it must hold
+/// `scratchLen(req)` candidates.
 pub fn search(index: *const Index, req: Request, out: []c.Candidate) Error!Result {
-    _ = try check(index, req, out);
+    try check(index, req, out);
+    const half = req.precision == .f16_rerank and index.half_ok;
     return switch (index.kind) {
-        .attack => scanBlocked(c.types.attack_dims, .l1, index, req, out),
-        .body => scanBlocked(c.types.body_dims, .l2sq, index, req, out),
+        .attack => if (half) scanHalf(c.types.attack_dims, .l1, index, req, out) else scanBlocked(c.types.attack_dims, .l1, f32, index.vectors, index, req, req.k, out),
+        .body => if (half) scanHalf(c.types.body_dims, .l2sq, index, req, out) else scanBlocked(c.types.body_dims, .l2sq, f32, index.vectors, index, req, req.k, out),
     };
 }
 
-fn scanBlocked(comptime dims: usize, comptime metric: Metric, index: *const Index, req: Request, out: []c.Candidate) Result {
+fn scanHalf(comptime dims: usize, comptime metric: Metric, index: *const Index, req: Request, out: []c.Candidate) Result {
+    const sk = @min(scratchLen(req), index.len);
+    var res = scanBlocked(dims, metric, f16, index.half, index, req, @max(sk, 1), out);
+    // Rerank the shortlist in f32 (the reference's exact distances).
+    const list = out[0..res.len];
+    for (list) |*cand| {
+        const row = index.rowAt(cand.source_id, cand.source_sample).?;
+        cand.retrieval_distance = reportedDistanceMetric(metric, index.exact[@as(usize, row) * dims ..][0..dims], req.vector);
+    }
+    std.sort.insertion(c.Candidate, list, {}, c.Candidate.retrievalLessThan);
+    res.len = @min(res.len, req.k);
+    return res;
+}
+
+fn reportedDistanceMetric(comptime metric: Metric, a: []const f32, b: []const f32) f32 {
+    return switch (metric) {
+        .l1 => distance(.l1, a, b),
+        .l2sq => @sqrt(distance(.l2sq, a, b)),
+    };
+}
+
+fn scanBlocked(
+    comptime dims: usize,
+    comptime metric: Metric,
+    comptime T: type,
+    vectors: []align(64) const T,
+    index: *const Index,
+    req: Request,
+    k: usize,
+    out: []c.Candidate,
+) Result {
     std.debug.assert(index.dims == dims);
     var q: [dims]Block = undefined;
     inline for (0..dims) |d| q[d] = @splat(req.vector[d]);
 
-    var top: TopK = .{ .out = out, .k = req.k, .index = index, .event_id = req.event_id };
+    var top: TopK = .{ .out = out, .k = k, .index = index, .event_id = req.event_id };
     const active = req.active_groups.bits;
     var scanned: usize = 0;
     var pruned: usize = 0;
     var complete = true;
     var thr: Block = @splat(std.math.inf(f32));
     const nblocks = index.blocks();
-    const vectors = index.vectors;
 
     var b: usize = 0;
     while (b < nblocks) : (b += 1) {
@@ -188,7 +242,7 @@ fn scanBlocked(comptime dims: usize, comptime metric: Metric, index: *const Inde
         if (groups & active == 0) continue;
         const base = b * dims * block_rows;
         scanned += block_rows;
-        const dist = blockDistances(dims, metric, vectors[base..][0 .. dims * block_rows], &q, thr) orelse {
+        const dist = blockDistances(dims, metric, T, vectors[base..][0 .. dims * block_rows], &q, thr) orelse {
             pruned += block_rows;
             continue;
         };
@@ -220,10 +274,11 @@ pub const prune_dims = 8;
 /// could enter the top k. Dimension-major blocks mean the pruned tail is
 /// never loaded. Rows are still summed in dimension order, so surviving
 /// distances are bitwise identical to `distance`.
-inline fn blockDistances(comptime dims: usize, comptime metric: Metric, v: *const [dims * block_rows]f32, q: *const [dims]Block, thr: Block) ?Block {
+inline fn blockDistances(comptime dims: usize, comptime metric: Metric, comptime T: type, v: *const [dims * block_rows]T, q: *const [dims]Block, thr: Block) ?Block {
     var acc: Block = @splat(0);
     inline for (0..dims) |d| {
-        const x: Block = v[d * block_rows ..][0..block_rows].*;
+        const raw: @Vector(block_rows, T) = v[d * block_rows ..][0..block_rows].*;
+        const x: Block = if (T == f32) raw else @floatCast(raw);
         const diff = x - q[d];
         acc = switch (metric) {
             .l1 => acc + @abs(diff),
@@ -239,31 +294,10 @@ inline fn blockDistances(comptime dims: usize, comptime metric: Metric, v: *cons
 // ---------------------------------------------------------------------------
 // Scalar reference over a contiguous row-major copy.
 
-/// Contiguous row-major vectors (`len * dims` floats) sharing an index's
-/// row table. Reference and baseline for the benchmark; the engine uses
-/// the blocked index.
-pub const RowMajor = struct {
-    index: *const Index,
-    vectors: []f32,
-
-    pub fn init(gpa: std.mem.Allocator, index: *const Index) !RowMajor {
-        const v = try gpa.alloc(f32, @as(usize, index.len) * index.dims);
-        for (0..index.len) |r| {
-            for (0..index.dims) |d| v[r * index.dims + d] = index.at(r, d);
-        }
-        return .{ .index = index, .vectors = v };
-    }
-
-    pub fn deinit(self: *RowMajor, gpa: std.mem.Allocator) void {
-        gpa.free(self.vectors);
-        self.* = undefined;
-    }
-};
-
 /// Exact top-k by scalar scan of contiguous rows. Same results as `search`.
-pub fn searchRowMajor(rm: *const RowMajor, req: Request, out: []c.Candidate) Error!Result {
-    const index = rm.index;
-    _ = try check(index, req, out);
+pub fn searchRowMajor(index: *const Index, req: Request, out: []c.Candidate) Error!Result {
+    if (req.vector.len != index.dims) return error.WrongDims;
+    if (req.k == 0 or req.k > max_k or req.k > out.len) return error.BadK;
     const metric = metricOf(index.kind);
     const dims = index.dims;
     var top: TopK = .{ .out = out, .k = req.k, .index = index, .event_id = req.event_id };
@@ -275,7 +309,7 @@ pub fn searchRowMajor(rm: *const RowMajor, req: Request, out: []c.Candidate) Err
             break;
         }
         if (!req.active_groups.has(@intCast(index.rows[r].group))) continue;
-        const d = distance(metric, rm.vectors[r * dims ..][0..dims], req.vector);
+        const d = distance(metric, index.exact[r * dims ..][0..dims], req.vector);
         scanned += 1;
         if (d <= top.threshold()) top.offer(r, d);
     }
@@ -286,8 +320,7 @@ pub fn searchRowMajor(rm: *const RowMajor, req: Request, out: []c.Candidate) Err
 /// Score one known row, e.g. the current source advanced by one hop
 /// (spec §6), without scanning.
 pub fn scoreRow(index: *const Index, row: u32, req: Request) c.Candidate {
-    var buf: [c.types.max_dims]f32 = undefined;
-    for (0..index.dims) |d| buf[d] = index.at(row, d);
+    const dims = index.dims;
     const info = index.rows[row];
     return .{
         .event_id = req.event_id,
@@ -295,6 +328,6 @@ pub fn scoreRow(index: *const Index, row: u32, req: Request) c.Candidate {
         .source_id = info.source_id,
         .kind = index.kind,
         .source_sample = info.source_sample,
-        .retrieval_distance = reportedDistance(index.kind, buf[0..index.dims], req.vector),
+        .retrieval_distance = reportedDistance(index.kind, index.exact[@as(usize, row) * dims ..][0..dims], req.vector),
     };
 }
