@@ -30,13 +30,15 @@ const usage =
     \\           --inject future|expired|missing_proxy|corrupt_collection
     \\           --truth <truth.jsonl>     body recovery vs a stitched performance
     \\           --continuity <0..1> --preset percussion|speech|melody
-    \\           --mode scramble|units|ideal  how sound is picked (default
-    \\                                     scramble)
+    \\           --mode beats|scramble|units|ideal  how sound is picked (default
+    \\                                     beats: the original's way)
     \\           --proxies <collection>    borrow proxy frames (matched by source hash)
     \\           --barcode                 frames carry fixture barcodes: check identity
     \\  check  [--out <dir>] [--lanes <lanes.json>] [--inject ...] [--bless]
     \\           regenerate fixtures, replay every engine, write one report
     \\  report <run-dir>                                  summarize report.json
+    \\  beats-eval <collection> [--wav <performance.wav>]  does --mode beats give the
+    \\           source back for itself, and the same unit for the same sound?
 ++ live.usage ++
     \\  version
     \\
@@ -45,7 +47,7 @@ const usage =
     \\
 ;
 
-const Command = enum { index, replay, check, report, live, version, help };
+const Command = enum { index, replay, check, report, live, @"beats-eval", version, help };
 
 const Args = struct {
     list: []const []const u8,
@@ -114,6 +116,7 @@ fn run(cmd: Command, args: *Args, init: std.process.Init, out: *std.Io.Writer) !
                 .out_dir = "",
                 .engine = if (replay.has_audio_engine) .audio else .scripted,
             };
+            opts.settings.mode = .beats;
             while (args.flag()) |f| {
                 if (std.mem.eql(u8, f, "--out")) {
                     opts.out_dir = try args.value();
@@ -165,6 +168,50 @@ fn run(cmd: Command, args: *Args, init: std.process.Init, out: *std.Io.Writer) !
             _ = try check.check(init.gpa, init.io, opts, arena);
             return summarize(arena, init.io, try std.fs.path.join(arena, &.{ opts.out_dir, "report.json" }), out);
         },
+        .@"beats-eval" => {
+            const dir = args.positional() orelse return error.Usage;
+            var wav_path: ?[]const u8 = null;
+            while (args.flag()) |f| {
+                if (std.mem.eql(u8, f, "--wav")) {
+                    wav_path = try args.value();
+                } else return error.Usage;
+            }
+            const loaded = try collection_dir.load(arena, init.io, dir);
+            var index = try audio.beats.Index.build(init.gpa, &loaded);
+            defer index.deinit(init.gpa);
+            if (wav_path) |path| {
+                // What one performance got: how many slices, how many
+                // different units, and how often the commonest came up.
+                const bytes = try std.Io.Dir.cwd().readFileAlloc(init.io, path, arena, .limited(1 << 32));
+                const perf = try wav.decode(arena, bytes);
+                const input = try arena.alloc(f32, (perf.len + 9600) / 64 * 64);
+                @memset(input, 0);
+                @memcpy(input[0..@min(perf.len, input.len)], perf[0..@min(perf.len, input.len)]);
+                const log = try audio.beats_eval.perform(arena, &index, loaded.manifest.sources, input, null);
+                const counts = try arena.alloc(u32, index.units.len);
+                @memset(counts, 0);
+                var remembered: usize = 0;
+                for (log) |d| {
+                    counts[d.unit] += 1;
+                    if (d.remembered) remembered += 1;
+                }
+                var distinct: usize = 0;
+                for (counts) |n| distinct += @intFromBool(n > 0);
+                try out.print("{s}: {d} slices answered with {d} different units; {d} reused the unit of an earlier similar sound\n", .{ path, log.len, distinct, remembered });
+                for (0..8) |_| {
+                    var top: usize = 0;
+                    for (counts, 0..) |n, i| {
+                        if (n > counts[top]) top = i;
+                    }
+                    if (counts[top] == 0) break;
+                    try out.print("  unit at {d:7.2} s  x{d}\n", .{ @as(f64, @floatFromInt(index.units[top].start)) / 48_000.0, counts[top] });
+                    counts[top] = 0;
+                }
+                return 0;
+            }
+            const r = try audio.beats_eval.run(init.gpa, &loaded, &index, 0xB3A7);
+            try audio.beats_eval.print(out, &index, &r);
+        },
         .report => {
             const dir = args.positional() orelse return error.Usage;
             return summarize(arena, init.io, try std.fs.path.join(arena, &.{ dir, "report.json" }), out);
@@ -197,6 +244,7 @@ fn run(cmd: Command, args: *Args, init: std.process.Init, out: *std.Io.Writer) !
         },
         .live => {
             var opts: live.Options = .{};
+            opts.settings.mode = .beats;
             if (args.positional()) |dir| opts.collection_dir = dir;
             while (args.flag()) |f| {
                 if (std.mem.eql(u8, f, "--list-devices")) {

@@ -331,6 +331,18 @@ pub fn replay(gpa: std.mem.Allocator, io: std.Io, opts: Options) !Outcome {
     }
     const ctx: c.engine.Context = .{ .collection = &loaded, .settings = opts.settings, .script = script.items };
 
+    if (opts.settings.mode == .beats and engine == .audio) {
+        var index = try audio.beats.Index.build(gpa, &loaded);
+        defer index.deinit(gpa);
+        audio.beats.Engine.lent = &index;
+        defer audio.beats.Engine.lent = null;
+        try add(a, &checks, "beats_mode", if (index.reps.len > 0) .pass else .fail, "--mode beats: {d:.1} BPM, {d} sixteenth-long units of {d:.0} ms (8 start offsets per sixteenth), {d} distinct sounds; each slice of input plays one slice ({d:.0} ms) later", .{
+            index.bpm, index.units.len, @as(f64, @floatFromInt(index.slice_len)) / 48.0, index.reps.len, @as(f64, @floatFromInt(index.slice_len + audio.beats.delay)) / 48.0,
+        });
+        try runChecks(audio.beats.Engine, a, gpa, io, out, opts, &ctx, input, perf.len, &checks, &pcts, &misses, &evidence);
+        return finish(a, io, out, opts, &checks, &pcts, misses, &inputs, &evidence);
+    }
+
     switch (engine) {
         .scripted => try runChecks(scripted.Engine, a, gpa, io, out, opts, &ctx, input, perf.len, &checks, &pcts, &misses, &evidence),
         .audio => if (has_audio_engine) {

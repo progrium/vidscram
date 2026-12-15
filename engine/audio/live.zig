@@ -350,6 +350,8 @@ pub const Runtime = struct {
     engine: *Engine,
     /// Mode.ideal: render through this instead of the engine's core.
     ideal: ?*ideal.Live = null,
+    /// Mode.beats: render through this instead.
+    beats: ?*@import("beats.zig").Player = null,
     io: std.Io,
     rec: contracts.causality.Recorder,
     input: InputSource = .device,
@@ -441,7 +443,9 @@ pub const Runtime = struct {
         const core = &self.engine.core;
         self.rec.len = 0;
         self.rec.delivered_end = self.block_start + block;
-        if (self.ideal) |l| {
+        if (self.beats) |b| {
+            b.process(self.block_start, &in, output, &self.rec);
+        } else if (self.ideal) |l| {
             l.process(self.block_start, &in, output, &self.rec);
         } else core.process(&self.engine.bank, self.block_start, &in, output, &self.rec);
         if (self.rec.overflow) {
@@ -474,7 +478,7 @@ pub const Runtime = struct {
         if (dt > Status.deadline_ns) _ = self.status.slow.fetchAdd(1, .monotonic);
         _ = self.status.max_ns.fetchMax(dt, .monotonic);
         _ = self.status.input_peak_bits.fetchMax(@bitCast(block_peak), .monotonic);
-        self.status.onsets.store(if (self.ideal) |l| l.events else core.stats.onsets, .monotonic);
+        self.status.onsets.store(if (self.beats) |b| b.events else if (self.ideal) |l| l.events else core.stats.onsets, .monotonic);
         return dt;
     }
 };

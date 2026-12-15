@@ -26,9 +26,12 @@ ci/live-fake.sh                # live mode's threads and report on a fake device
 
 | Mode | What plays |
 |---|---|
-| `scramble` (default) | Every 5 ms, the closest position anywhere in the collection to the last 50 ms of input; cuts when something closer turns up (`--continuity` prices cuts). |
-| `units` | The collection cut at its onsets. A hit picks a unit and may switch only at 5, 10, 25, 50 and 100 ms, comparing the input since the onset with each unit's opening of the same length; then the unit plays on. Keeps longer stretches of the source. |
-| `ideal` | Replay only for now. The closest 10 ms of source for every 10 ms of input, at 10 ms more latency. Follows the input's tone most closely. |
+| `beats` (default) | The original Scrambled Hackz scheme. The source is beat-tracked and cut into sixteenth notes. Your input is cut into slices of the same length, each starting at an onset. Every slice is answered one slice later by the whole sixteenth that sounds most like it, with its video. Silence gives silence. The same sound keeps getting the same piece. |
+| `scramble` | Every 5 ms, the closest position anywhere in the collection to the last 50 ms of input; cuts when something closer turns up (`--continuity` prices cuts). |
+| `units` | The collection cut at its onsets. A hit picks a unit and may switch only at 5, 10, 25, 50 and 100 ms; then the unit plays on. |
+| `ideal` | The closest 10 ms of source for every 10 ms of input, at 10 ms more latency. |
+
+`beats` compares sounds with a psychoacoustic descriptor of the whole slice: specific loudness in 24 Bark bands over five time segments (outer-ear weighting, masking spread between bands, Zwicker's compressive exponent, level removed), sharpness, tonalness, pitch strength and the temporal centroid of loudness. The performer's long-term spectrum is matched to the source's, so a microphone and a mastered mix are compared by how each sound differs from its own side's average. `hackz beats-eval <collection>` measures whether excerpts of the source come back as themselves and whether repeated sounds get the same piece; `hackz beats-eval <collection> --wav take.wav` shows what one performance got. See `engine/audio/beats.zig`.
 
 `hackz check` and `hackz replay` write a `report.json` whose checks are `pass`, `fail` or `unverified`. Hardware and listener checks stay unverified until run with the [test kit](testkit/README.md).
 

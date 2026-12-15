@@ -17,5 +17,5 @@ mkdir -p "$out"
   --out "$out/run" \
   --truth zig-out/fixtures/$corpus/truth.jsonl \
   --proxies zig-out/fixtures/$corpus/collection \
-  --continuity 0 \
+  --mode scramble --continuity 0 \
   --barcode
