@@ -26,6 +26,10 @@ const usage =
     \\           --script <events.jsonl>   render events for --engine scripted
     \\           --expected <expected.json> --golden <hashes.json> [--bless]
     \\           --inject future|expired|missing_proxy|corrupt_collection
+    \\           --truth <truth.jsonl>     body recovery vs a stitched performance
+    \\           --continuity <0..1> --preset percussion|speech|melody
+    \\           --proxies <collection>    borrow proxy frames (matched by source hash)
+    \\           --barcode                 frames carry fixture barcodes: check identity
     \\  check  [--out <dir>] [--lanes <lanes.json>] [--inject ...] [--bless]
     \\           regenerate fixtures, replay every engine, write one report
     \\  report <run-dir>                                  summarize report.json
@@ -117,6 +121,8 @@ fn run(cmd: Command, args: *Args, init: std.process.Init, out: *std.Io.Writer) !
                     opts.expected = try args.value();
                 } else if (std.mem.eql(u8, f, "--golden")) {
                     opts.golden = try args.value();
+                } else if (std.mem.eql(u8, f, "--barcode")) {
+                    opts.barcode = true;
                 } else if (std.mem.eql(u8, f, "--proxies")) {
                     opts.proxies = try args.value();
                 } else if (std.mem.eql(u8, f, "--truth")) {

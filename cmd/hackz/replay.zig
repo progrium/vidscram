@@ -49,6 +49,10 @@ pub const Options = struct {
     /// same hashes (e.g. an audio-only index of fixtures-long plus the
     /// fixture's reference proxies).
     proxies: ?[]const u8 = null,
+    /// Proxy frames carry the fixture barcode, so frame identity can be
+    /// read back from pixels. Only generated fixtures have it; real
+    /// footage leaves identity unverified.
+    barcode: bool = false,
     /// Excerpt table (fixtures/long truth.jsonl): enables body recovery.
     truth: ?[]const u8 = null,
     /// Write `golden` from this run instead of comparing.
@@ -171,7 +175,7 @@ fn barcode(frame: []const u8, width: usize) u16 {
     return code;
 }
 
-fn videoCheck(a: std.mem.Allocator, checks: *Checks, loaded: *const c.engine.Loaded, rec: *const c.causality.Recorder) !void {
+fn videoCheck(a: std.mem.Allocator, checks: *Checks, loaded: *const c.engine.Loaded, rec: *const c.causality.Recorder, use_barcode: bool) !void {
     var any_frames = false;
     for (loaded.manifest.sources) |s| any_frames = any_frames or s.frames.len > 0;
     if (!any_frames) return add(a, checks, "video_cursor", .unverified, "collection has no video", .{});
@@ -192,14 +196,14 @@ fn videoCheck(a: std.mem.Allocator, checks: *Checks, loaded: *const c.engine.Loa
         const idx = s.frameAt(e.source_cursor) orelse continue; // before first frame: black is correct
         const f = s.frames[idx];
         played += 1;
-        if (f.byte_len == fixture_frame) {
+        if (use_barcode and f.byte_len == fixture_frame) {
             const code = barcode(loaded.frames[f.byte_offset..][0..f.byte_len], 160);
             const want: u16 = @intCast((e.source_id << 12) | @as(u32, @intCast(idx)));
             if (code != want) return add(a, checks, "video_cursor", .fail, "event {d}: frame barcode {x} != {x}", .{ e.event_id, code, want });
             identified += 1;
         }
     }
-    try add(a, checks, "video_cursor", .pass, "{d} played events resolve to a proxy frame; {d} verified by barcode (trace level)", .{ played, identified });
+    try add(a, checks, "video_cursor", .pass, "{d} played events resolve to a proxy frame; {d} verified by barcode (trace level{s})", .{ played, identified, if (use_barcode) "" else "; no barcodes in real footage" });
 }
 
 /// M4: drive lane D's player from the actual render events, write
@@ -213,6 +217,7 @@ fn previewCheck(
     loaded: *const c.engine.Loaded,
     rec: *const c.causality.Recorder,
     duration: usize,
+    use_barcode: bool,
     checks: *Checks,
     pcts: *std.ArrayList(c.run_report.Percentiles),
     misses: *c.run_report.Misses,
@@ -229,7 +234,7 @@ fn previewCheck(
         .render => |e| try events.append(a, e),
         else => {},
     };
-    var st = video.renderPreview(gpa, io, loaded, events.items, out, .{ .duration = @intCast(duration) }) catch |err|
+    var st = video.renderPreview(gpa, io, loaded, events.items, out, .{ .duration = @intCast(duration), .barcode = if (use_barcode) .fixture else null }) catch |err|
         return add(a, checks, name, .fail, "renderPreview: {s}", .{@errorName(err)});
     defer st.deinit(gpa);
     misses.frame_misses += st.frames_held;
@@ -239,6 +244,7 @@ fn previewCheck(
     for (lat, st.cuts.samples) |*d, x| d.* = @floatFromInt(x);
     try pcts.append(a, try percentiles(a, "video_cut_to_frame_samples", lat));
     const status: Status = if (st.identity_mismatches > 0) .fail else if (st.identity_checked == 0) .unverified else .pass;
+    if (!use_barcode) return add(a, checks, name, .unverified, "{d} refreshes, {d} shown, {d} held, {d} obsolete dropped; frame identity not checkable without fixture barcodes; mp4 {s}", .{ st.refreshes.len, st.frames_shown, st.frames_held, st.obsolete_dropped, if (st.mp4_written) "written" else "not written" });
     try add(a, checks, name, status, "{d} refreshes, {d} shown, {d} held, {d} obsolete dropped; identity {d} checked, {d} mismatched{s}{s}; mp4 {s}", .{
         st.refreshes.len,                                 st.frames_shown,        st.frames_held,                              st.obsolete_dropped,
         st.identity_checked,                              st.identity_mismatches, if (st.first_mismatch != null) ": " else "", st.first_mismatch orelse "",
@@ -491,8 +497,8 @@ fn runChecksWith(
         try add(a, checks, "no_dry_leakage", if (peak == 0) .pass else .fail, "peak {d} with a silent collection", .{peak});
     }
 
-    try videoCheck(a, checks, ctx.collection, &run.rec);
-    try previewCheck(a, gpa, io, out, ctx.collection, &run.rec, input.len, checks, pcts, misses, evidence);
+    try videoCheck(a, checks, ctx.collection, &run.rec, opts.barcode);
+    try previewCheck(a, gpa, io, out, ctx.collection, &run.rec, input.len, opts.barcode, checks, pcts, misses, evidence);
 
     // Expected onsets (fixture).
     if (opts.expected) |path| {

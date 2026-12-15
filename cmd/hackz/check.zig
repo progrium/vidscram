@@ -76,6 +76,7 @@ pub fn check(gpa: std.mem.Allocator, io: std.Io, opts: Options, arena: std.mem.A
             .golden = p(arena, &.{ opts.golden_dir, try std.fmt.allocPrint(arena, "tiny-{s}.json", .{name}) }),
             .bless = opts.bless,
             .inject = opts.inject,
+            .barcode = true,
         }) catch |err| {
             try checks.append(arena, .{ .name = try std.fmt.allocPrint(arena, "{s}/run", .{name}), .status = .fail, .detail = try std.fmt.allocPrint(arena, "replay aborted: {s}", .{@errorName(err)}) });
             continue;
