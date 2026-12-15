@@ -1,8 +1,9 @@
 name: m5
 
-# M5: the ten-minute headless replay. Too slow for every PR, so it runs on
-# pushes to main, nightly, and on demand (Actions tab > m5 > Run workflow,
-# which can target any branch).
+# M5: the ten-minute headless replay. Every PR already runs the same
+# checks on the 30-second corpus (ci.yml, release job); the full corpus
+# runs on pushes to main, nightly, and on demand (Actions tab > m5 > Run
+# workflow, which can target any branch).
 
 on:
   push:
@@ -29,6 +30,8 @@ jobs:
         with:
           cache-name: m5
       - name: Ten-minute replay (M5)
+        env:
+          M5_CORPUS: long
         run: ci/m5.sh
       - uses: actions/upload-artifact@v4
         if: always()

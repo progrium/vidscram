@@ -1,8 +1,9 @@
 name: ci
 
-# PR checks: test, macOS cross-compile and release bench run as parallel
-# jobs on cached Zig. The ten-minute M5 replay lives in m5.yml (pushes to
-# main, nightly, and on demand).
+# PR checks: test, macOS cross-compile, and release (bench plus the M5
+# replay on the 30-second corpus) run as parallel jobs on cached Zig. The
+# ten-minute M5 replay lives in m5.yml (pushes to main, nightly, and on
+# demand).
 
 on:
   push:
@@ -83,20 +84,33 @@ jobs:
             ~/.cache/zig-local
           key: zig-build-macos-${{ runner.os }}-${{ env.ZIG_VERSION }}-${{ github.sha }}
 
-  bench:
+  release:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get install -y --no-install-recommends ffmpeg ||
+            { sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg; }
       - uses: ./.github/actions/setup-zig
         with:
-          cache-name: bench
+          cache-name: release
       - name: Release build and bench
         run: zig build bench -Doptimize=ReleaseFast
+      - name: Replay on the 30-second corpus (M5 checks, PR-sized)
+        run: M5_CORPUS=short ci/m5.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: m5-short-report
+          path: |
+            zig-out/m5/run/report.json
+            zig-out/m5/run/trace.jsonl
       - uses: actions/cache/save@v4
         if: env.SAVE_CACHE == 'true'
         with:
           path: |
             ~/.cache/zig-global
             ~/.cache/zig-local
-          key: zig-build-bench-${{ runner.os }}-${{ env.ZIG_VERSION }}-${{ github.sha }}
+          key: zig-build-release-${{ runner.os }}-${{ env.ZIG_VERSION }}-${{ github.sha }}

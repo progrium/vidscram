@@ -104,17 +104,27 @@ pub fn scrambleFuture(input: []f32, cut: usize, seed: u64) void {
 /// Feed `input` through a fresh engine in 64-frame blocks. Exposed so
 /// replay and the harness drive engines identically.
 pub fn run(comptime E: type, gpa: std.mem.Allocator, ctx: *const engine.Context, input: []const f32, output: []f32, rec: *Recorder) !void {
+    return runUntil(E, gpa, ctx, input, output, rec, input.len);
+}
+
+/// `run`, stopping before the block that starts at `end` (rounded up to a
+/// block boundary). `output[end..]` is left untouched.
+fn runUntil(comptime E: type, gpa: std.mem.Allocator, ctx: *const engine.Context, input: []const f32, output: []f32, rec: *Recorder, end: usize) !void {
     var e = try E.init(gpa, ctx);
     defer e.deinit(gpa);
     const bf = t.block_frames;
     std.debug.assert(input.len % bf == 0 and output.len == input.len);
     var i: usize = 0;
-    while (i < input.len) : (i += bf) {
+    while (i < input.len and i < end) : (i += bf) {
         rec.delivered_end = @intCast(i + bf);
         e.processBlock(@intCast(i), input[i..][0..bf], output[i..][0..bf], rec);
     }
     if (rec.overflow) return error.RecorderOverflow;
-    for (rec.items()) |r| {
+    try checkObservations(rec.items());
+}
+
+fn checkObservations(records: []const Record) Failure!void {
+    for (records) |r| {
         if (r.payload.observationEnd()) |oe| if (oe > r.emitted_at) return error.FutureObservation;
     }
 }
@@ -127,38 +137,48 @@ pub fn recorder_capacity(samples: usize) usize {
 /// Check one engine for causality at one cut point. `input.len` must be a
 /// multiple of block_frames.
 pub fn expectCausal(comptime E: type, gpa: std.mem.Allocator, ctx: *const engine.Context, input: []const f32, cut: usize, seed: u64) !Result {
+    const out_a = try gpa.alloc(f32, input.len);
+    defer gpa.free(out_a);
+    var rec_a = try Recorder.init(gpa, recorder_capacity(input.len));
+    defer rec_a.deinit(gpa);
+    try run(E, gpa, ctx, input, out_a, &rec_a);
+    return expectCausalAgainst(E, gpa, ctx, input, out_a, rec_a.items(), cut, seed);
+}
+
+/// `expectCausal` against a finished intact run of `input` (`ref_out`,
+/// `ref_records`), for callers that already have one. Only records emitted
+/// before the cut and output before it are compared, and those are settled
+/// once the block ending at the cut has been processed, so the scrambled
+/// run stops there: a cut costs cut/input.len of one run, not two runs.
+pub fn expectCausalAgainst(comptime E: type, gpa: std.mem.Allocator, ctx: *const engine.Context, input: []const f32, ref_out: []const f32, ref_records: []const Record, cut: usize, seed: u64) !Result {
+    try checkObservations(ref_records);
     const scrambled = try gpa.dupe(f32, input);
     defer gpa.free(scrambled);
     scrambleFuture(scrambled, cut, seed);
 
-    const out_a = try gpa.alloc(f32, input.len);
-    defer gpa.free(out_a);
     const out_b = try gpa.alloc(f32, input.len);
     defer gpa.free(out_b);
-
-    var rec_a = try Recorder.init(gpa, recorder_capacity(input.len));
-    defer rec_a.deinit(gpa);
-    var rec_b = try Recorder.init(gpa, recorder_capacity(input.len));
+    var rec_b = try Recorder.init(gpa, recorder_capacity(cut + t.block_frames));
     defer rec_b.deinit(gpa);
-
-    try run(E, gpa, ctx, input, out_a, &rec_a);
-    try run(E, gpa, ctx, scrambled, out_b, &rec_b);
+    try runUntil(E, gpa, ctx, scrambled, out_b, &rec_b, cut);
 
     const c: t.Sample = @intCast(cut);
+    const rec_a = ref_records;
+    const rec_bs = rec_b.items();
     var n: usize = 0;
     var ia: usize = 0;
     var ib: usize = 0;
     while (true) {
-        const a_live = ia < rec_a.len and rec_a.records[ia].emitted_at <= c;
-        const b_live = ib < rec_b.len and rec_b.records[ib].emitted_at <= c;
+        const a_live = ia < rec_a.len and rec_a[ia].emitted_at <= c;
+        const b_live = ib < rec_bs.len and rec_bs[ib].emitted_at <= c;
         if (a_live != b_live) return error.DecisionCountChanged;
         if (!a_live) break;
-        if (!rec_a.records[ia].payload.eql(rec_b.records[ib].payload)) return error.DecisionChanged;
+        if (!rec_a[ia].payload.eql(rec_bs[ib].payload)) return error.DecisionChanged;
         ia += 1;
         ib += 1;
         n += 1;
     }
-    if (!std.mem.eql(u8, std.mem.sliceAsBytes(out_a[0..cut]), std.mem.sliceAsBytes(out_b[0..cut])))
+    if (!std.mem.eql(u8, std.mem.sliceAsBytes(ref_out[0..cut]), std.mem.sliceAsBytes(out_b[0..cut])))
         return error.OutputChanged;
     return .{ .compared = n, .output_samples_compared = cut };
 }

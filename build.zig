@@ -6,6 +6,7 @@
 //!   zig build fixtures             generate zig-out/fixtures/tiny
 //!   zig build fixtures-golden      rewrite fixtures/golden.zig
 //!   zig build fixtures-long        ten-minute corpus for M5 replay
+//!   zig build fixtures-short       30-second corpus for the PR replay
 //!   zig build bench                retrieval benchmarks
 //!   zig build d1                   D1 video spike (media lane), writes zig-out/d1
 //!   zig build check                E1 unattended check (ci/check.sh adds lane results)
@@ -155,6 +156,16 @@ pub fn build(b: *std.Build) void {
         .source_dir = long_dir,
         .install_dir = .prefix,
         .install_subdir = "fixtures/long",
+    }).step);
+
+    const short_step = b.step("fixtures-short", "Generate the 30-second replay corpus in zig-out/fixtures/short (PR-sized M5)");
+    const short_run = b.addRunArtifact(gen);
+    short_run.addArg("--short");
+    const short_dir = short_run.addOutputDirectoryArg("short");
+    short_step.dependOn(&b.addInstallDirectory(.{
+        .source_dir = short_dir,
+        .install_dir = .prefix,
+        .install_subdir = "fixtures/short",
     }).step);
 
     const golden_step = b.step("fixtures-golden", "Rewrite fixtures/golden.zig from the generator");
