@@ -2,7 +2,7 @@
 //! (plan §4) and the body-recovery check (spec §9.3). Generated on
 //! demand (`zig build fixtures-long`), never committed.
 //!
-//!   10 sources × 60 s of varied, mostly unique sounds: pitched plucks,
+//!   media/: 10 sources × 60 s (WAV only, ready for `hackz index`) of varied, mostly unique sounds: pitched plucks,
 //!   vowel-like tones, kicks, hats and noise swells with random gaps.
 //!   performance.wav: ten minutes stitched from 60 ten-second excerpts of
 //!   those sources (gain 0.5–1.0), with the excerpt table in truth.jsonl,
@@ -164,6 +164,7 @@ pub fn write(gpa: std.mem.Allocator, io: std.Io, dir: std.Io.Dir) !void {
     defer arena_state.deinit();
     const a = arena_state.allocator();
     try dir.createDirPath(io, "collection");
+    try dir.createDirPath(io, "media");
 
     const pcm = try a.alloc(i16, @intCast(source_len * source_count));
     var pack: std.ArrayList(u8) = .empty;
@@ -175,7 +176,7 @@ pub fn write(gpa: std.mem.Allocator, io: std.Io, dir: std.Io.Dir) !void {
         @memcpy(pcm[@intCast(start)..][0..samples.len], samples);
         const wav = try tiny.encodeWav(a, samples);
         const stem = try std.fmt.allocPrint(a, "src{d}.wav", .{i});
-        try dir.writeFile(io, .{ .sub_path = stem, .data = wav });
+        try dir.writeFile(io, .{ .sub_path = try std.fmt.allocPrint(a, "media/{s}", .{stem}), .data = wav });
         var h: [32]u8 = undefined;
         std.crypto.hash.sha2.Sha256.hash(wav, &h, .{});
         const rgb = try frames(a, id, samples);
