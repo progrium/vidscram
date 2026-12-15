@@ -13,7 +13,13 @@ zig build                      # zig-out/bin/hackz
 zig build test                 # contracts, causality harness, fixture goldens, all lanes
 zig build fixtures             # zig-out/fixtures/tiny (add -Dmkv=false without FFmpeg)
 zig build bench -Doptimize=ReleaseFast
+ci/check.sh                    # E1: every lane's suite + hackz check → zig-out/check/report.json
+zig build fixtures-long        # ten-minute corpus (~115 MB) for the M5 replay
+./zig-out/bin/hackz replay zig-out/fixtures/long/collection zig-out/fixtures/long/performance.wav \
+    --out runs/long --truth zig-out/fixtures/long/truth.jsonl
 ```
+
+`hackz check` and `hackz replay` write a `report.json` whose checks are `pass`, `fail` or `unverified`. Hardware and listener checks stay unverified until run with the [test kit](testkit/README.md).
 
 ## Layout
 
@@ -23,7 +29,8 @@ zig build bench -Doptimize=ReleaseFast
 | `fixtures/` | E | Seeded fixture generator and golden hashes. See `fixtures/README.md`. |
 | `cmd/hackz/` | E | CLI entry point |
 | `ci/`, `.github/` | E | Pinned toolchain and Linux CI |
-| `reports/` | E | Kept run reports |
+| `reports/` | E | Kept run reports and golden replay hashes (`reports/golden`, refresh with `hackz check --bless`) |
+| `testkit/` | E | Procedures for live, physical and listener checks |
 | `engine/audio/`, `engine/clock/` | A · Audio | Fake duplex device, trigger, scheduler, renderer |
 | `engine/dsp/`, `eval/perception/` | B · Perception | Causal descriptors and perceptual scorer |
 | `engine/search/`, `bench/search/` | C · Retrieval | Vector search and benchmarks |

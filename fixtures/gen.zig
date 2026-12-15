@@ -3,12 +3,20 @@
 
 const std = @import("std");
 const tiny = @import("tiny.zig");
+const long = @import("long.zig");
 
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
     const args = try init.minimal.args.toSlice(init.arena.allocator());
+    if (args.len == 3 and std.mem.eql(u8, args[1], "--long")) {
+        const cwd = std.Io.Dir.cwd();
+        try cwd.createDirPath(io, args[2]);
+        var out = try cwd.openDir(io, args[2], .{});
+        defer out.close(io);
+        return long.write(init.gpa, io, out);
+    }
     if (args.len != 2) {
-        std.debug.print("usage: gen-fixtures <out-dir> | --golden\n", .{});
+        std.debug.print("usage: gen-fixtures <out-dir> | --golden | --long <out-dir>\n", .{});
         return error.Usage;
     }
     var fx = try tiny.generate(init.gpa);

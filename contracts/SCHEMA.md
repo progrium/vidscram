@@ -10,7 +10,11 @@ Frozen for parallel implementation (plan §2). The Zig types in this directory a
 | Render event | `RenderEvent`, `Transition`, `Fallback` | `render_event.zig` | `render_event` lines |
 | Run report | `RunReport` | `run_report.zig` | `report.json` document |
 
-Shared pieces: `types.zig` (clock, IDs, vectors, costs), `jsonl.zig` (reader/writer), `ring.zig` (SPSC ring), `rng.zig` (pinned PRNG), `causality.zig` (test harness).
+Shared pieces: `types.zig` (clock, IDs, vectors, costs), `jsonl.zig` (reader/writer), `ring.zig` (SPSC ring), `rng.zig` (pinned PRNG), `causality.zig` (test harness), `engine.zig` (engine entry point, loaded collection, run settings).
+
+## Engine entry point
+
+Replay, live mode and the causality harness all drive `engine/audio`'s `pub const Engine` the same way: `init(gpa, *const engine.Context)`, then `processBlock(block_start, input, output, rec)` once per 64-frame block, then `deinit`. `Context` holds the `Loaded` collection (manifest, PCM, fragments, frames) and `Settings` (preset, continuity, gains, active groups). Everything the engine passes to `rec.emit` lands in `trace.jsonl` in emission order. `causality.run` is the single block-feeding loop.
 
 ## Clock and units
 
@@ -84,10 +88,13 @@ Ranking is a total order: lower distance first, then lower `fragment_id` (`candi
     "pcm_start": 0, "pcm_end": 48000,
     "time_base": {"num": 1, "den": 1000},
     "audio_pts_origin": 40, "video_pts_origin": 0,
-    "frames": [{"pts": 0, "byte_offset": 0, "byte_len": 43200}, …]
+    "frames": [{"pts": 0, "byte_offset": 0, "byte_len": 43200}, …],
+    "proxy_codec": "rgb24", "proxy_width": 160, "proxy_height": 90
   }]
 }
 ```
+
+`proxy_codec` is `rgb24` (raw frames) or `jpeg` (baseline JPEG per frame). `proxy_width`/`proxy_height` of 0 mean unknown; readers may infer. These three fields were appended after v1 froze; readers default them, so the version is unchanged.
 
 `Manifest.validate` rejects other `version`, `feature_version` or `sample_rate` values, and overlapping or empty bounds. PTS are on the original timeline. `Source.ptsOfSample` and `Source.frameAt` map a source sample to its PTS and to the proxy frame on screen.
 

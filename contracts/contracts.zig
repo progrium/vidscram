@@ -13,6 +13,7 @@ pub const jsonl = @import("jsonl.zig");
 pub const ring = @import("ring.zig");
 pub const rng = @import("rng.zig");
 pub const causality = @import("causality.zig");
+pub const engine = @import("engine.zig");
 
 pub const Sample = types.Sample;
 pub const SourceId = types.SourceId;

@@ -6,15 +6,7 @@
 //! every output sample before `cut`, must be bit-identical. Every emitted
 //! record must also have observation_end <= samples delivered so far.
 //!
-//! Engine shape (duck-typed, any lane can plug in):
-//!
-//!     const E = struct {
-//!         pub fn init(gpa: std.mem.Allocator) !E;
-//!         pub fn deinit(self: *E, gpa: std.mem.Allocator) void;
-//!         pub fn processBlock(self: *E, block_start: Sample,
-//!             input: *const [block_frames]f32, output: *[block_frames]f32,
-//!             rec: *Recorder) void;
-//!     };
+//! Engine shape: see engine.zig. `ctx` is passed to E.init unchanged.
 //!
 //! processBlock is called after the block's input has been delivered, so
 //! rec.delivered_end == block_start + block_frames during the call.
@@ -25,6 +17,7 @@ const Query = @import("query.zig").Query;
 const RenderEvent = @import("render_event.zig").RenderEvent;
 const Candidate = @import("candidate.zig").Candidate;
 const SplitMix64 = @import("rng.zig").SplitMix64;
+const engine = @import("engine.zig");
 
 pub const Payload = union(enum) {
     query: Query,
@@ -108,15 +101,17 @@ pub fn scrambleFuture(input: []f32, cut: usize, seed: u64) void {
     for (input[cut..]) |*s| s.* = @floatCast(rng.signed());
 }
 
-fn run(comptime E: type, gpa: std.mem.Allocator, input: []const f32, output: []f32, rec: *Recorder) !void {
-    var engine = try E.init(gpa);
-    defer engine.deinit(gpa);
+/// Feed `input` through a fresh engine in 64-frame blocks. Exposed so
+/// replay and the harness drive engines identically.
+pub fn run(comptime E: type, gpa: std.mem.Allocator, ctx: *const engine.Context, input: []const f32, output: []f32, rec: *Recorder) !void {
+    var e = try E.init(gpa, ctx);
+    defer e.deinit(gpa);
     const bf = t.block_frames;
     std.debug.assert(input.len % bf == 0 and output.len == input.len);
     var i: usize = 0;
     while (i < input.len) : (i += bf) {
         rec.delivered_end = @intCast(i + bf);
-        engine.processBlock(@intCast(i), input[i..][0..bf], output[i..][0..bf], rec);
+        e.processBlock(@intCast(i), input[i..][0..bf], output[i..][0..bf], rec);
     }
     if (rec.overflow) return error.RecorderOverflow;
     for (rec.items()) |r| {
@@ -124,9 +119,14 @@ fn run(comptime E: type, gpa: std.mem.Allocator, input: []const f32, output: []f
     }
 }
 
+/// Generous record budget: a few records per block.
+pub fn recorder_capacity(samples: usize) usize {
+    return 4096 + 8 * (samples / t.block_frames);
+}
+
 /// Check one engine for causality at one cut point. `input.len` must be a
 /// multiple of block_frames.
-pub fn expectCausal(comptime E: type, gpa: std.mem.Allocator, input: []const f32, cut: usize, seed: u64) !Result {
+pub fn expectCausal(comptime E: type, gpa: std.mem.Allocator, ctx: *const engine.Context, input: []const f32, cut: usize, seed: u64) !Result {
     const scrambled = try gpa.dupe(f32, input);
     defer gpa.free(scrambled);
     scrambleFuture(scrambled, cut, seed);
@@ -136,13 +136,13 @@ pub fn expectCausal(comptime E: type, gpa: std.mem.Allocator, input: []const f32
     const out_b = try gpa.alloc(f32, input.len);
     defer gpa.free(out_b);
 
-    var rec_a = try Recorder.init(gpa, 4096);
+    var rec_a = try Recorder.init(gpa, recorder_capacity(input.len));
     defer rec_a.deinit(gpa);
-    var rec_b = try Recorder.init(gpa, 4096);
+    var rec_b = try Recorder.init(gpa, recorder_capacity(input.len));
     defer rec_b.deinit(gpa);
 
-    try run(E, gpa, input, out_a, &rec_a);
-    try run(E, gpa, scrambled, out_b, &rec_b);
+    try run(E, gpa, ctx, input, out_a, &rec_a);
+    try run(E, gpa, ctx, scrambled, out_b, &rec_b);
 
     const c: t.Sample = @intCast(cut);
     var n: usize = 0;
@@ -175,7 +175,7 @@ const ToyEngine = struct {
     /// reading past the end of the block it was given.
     peek_len: ?usize = null,
 
-    pub fn init(_: std.mem.Allocator) !ToyEngine {
+    pub fn init(_: std.mem.Allocator, _: *const engine.Context) !ToyEngine {
         return .{};
     }
     pub fn deinit(_: *ToyEngine, _: std.mem.Allocator) void {}
@@ -228,6 +228,9 @@ const ToyEngine = struct {
     }
 };
 
+const empty_collection: engine.Loaded = .{ .manifest = .{ .sources = &.{} }, .pcm = &.{}, .fragments = &.{} };
+const empty_ctx: engine.Context = .{ .collection = &empty_collection };
+
 fn testInput(buf: []f32) void {
     @memset(buf, 0);
     for ([_]usize{ 1000, 3000, 5000 }) |p| buf[p] = 0.9;
@@ -238,14 +241,14 @@ test "causal engine passes at every block boundary" {
     testInput(&input);
     var cut: usize = 0;
     while (cut <= input.len) : (cut += t.block_frames) {
-        _ = try expectCausal(ToyEngine, std.testing.allocator, &input, cut, 0xC0FFEE);
+        _ = try expectCausal(ToyEngine, std.testing.allocator, &empty_ctx, &input, cut, 0xC0FFEE);
     }
 }
 
 const CheatingEngine = struct {
     inner: ToyEngine,
-    pub fn init(gpa: std.mem.Allocator) !CheatingEngine {
-        var e: CheatingEngine = .{ .inner = try ToyEngine.init(gpa) };
+    pub fn init(gpa: std.mem.Allocator, ctx: *const engine.Context) !CheatingEngine {
+        var e: CheatingEngine = .{ .inner = try ToyEngine.init(gpa, ctx) };
         e.inner.peek_len = 64 * 128;
         return e;
     }
@@ -263,7 +266,7 @@ test "harness catches an engine that reads the future" {
     var caught = false;
     var cut: usize = 0;
     while (cut <= input.len) : (cut += t.block_frames) {
-        _ = expectCausal(CheatingEngine, std.testing.allocator, &input, cut, 0xC0FFEE) catch {
+        _ = expectCausal(CheatingEngine, std.testing.allocator, &empty_ctx, &input, cut, 0xC0FFEE) catch {
             caught = true;
             break;
         };
