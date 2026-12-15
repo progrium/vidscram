@@ -564,6 +564,24 @@ pub const Fixture = struct {
         for (self.files) |f| if (std.mem.eql(u8, f.path, path)) return f.bytes;
         return null;
     }
+
+    /// The reference collection, loaded and validated, frames included.
+    pub fn collection(self: *Fixture) !c.engine.Loaded {
+        const a = self.arena.allocator();
+        var loaded = try c.engine.Loaded.parse(a, self.get("collection/manifest.json").?, self.get("collection/audio.pcm").?, self.get("collection/fragments.jsonl").?);
+        loaded.frames = self.get("collection/frames.pack").?;
+        try loaded.validate();
+        try loaded.validateFrames();
+        return loaded;
+    }
+
+    /// performance.wav as floats in [-1, 1].
+    pub fn performance(self: *Fixture) ![]f32 {
+        const wav = self.get("performance.wav").?[44..];
+        const out = try self.arena.allocator().alloc(f32, wav.len / 2);
+        for (out, 0..) |*x, i| x.* = @as(f32, @floatFromInt(std.mem.readInt(i16, wav[i * 2 ..][0..2], .little))) / 32768.0;
+        return out;
+    }
 };
 
 fn hashString(a: std.mem.Allocator, bytes: []const u8) ![]const u8 {
@@ -761,6 +779,10 @@ test "fixture layout invariants" {
         try std.testing.expectEqual(h.sound, soundAt(sources[e.source_id], e.source_cursor).?);
     }
     try std.testing.expectEqual(perf_hits.len, attacks);
+    // The reference collection loads and validates.
+    const loaded = try fx.collection();
+    try std.testing.expectEqual(@as(usize, 2 * source_len), loaded.pcm.len);
+    try std.testing.expectEqual(@as(usize, perf_len), (try fx.performance()).len);
     // The reference manifest round-trips and maps PTS with the offset.
     const m = try std.json.parseFromSliceLeaky(c.Manifest, a, fx.get("collection/manifest.json").?, .{});
     try m.validate();
