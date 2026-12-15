@@ -7,6 +7,7 @@
 //!   zig build fixtures-golden      rewrite fixtures/golden.zig
 //!   zig build fixtures-long        ten-minute corpus for M5 replay
 //!   zig build bench                retrieval benchmarks
+//!   zig build d1                   D1 video spike (media lane), writes zig-out/d1
 //!   zig build check                E1 unattended check (ci/check.sh adds lane results)
 //!   zig build test-<module>        one module's tests
 //!
@@ -160,6 +161,22 @@ pub fn build(b: *std.Build) void {
     const update = b.addUpdateSourceFiles();
     update.addCopyFileToSource(golden_out, "fixtures/golden.zig");
     golden_step.dependOn(&update.step);
+
+    // D1 spike (media lane): numbered footage → import → video player.
+    const d1_mod = b.createModule(.{
+        .root_source_file = b.path("media/video/d1/main.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    for ([_][]const u8{ "contracts", "video", "media_import" }) |dep| d1_mod.addImport(dep, mods[indexOf(dep)]);
+    const d1 = b.addExecutable(.{ .name = "d1", .root_module = d1_mod });
+    b.getInstallStep().dependOn(&d1.step);
+    const d1_step = b.step("d1", "D1 spike: ten minutes of numbered footage through import and the video player (use -Doptimize=ReleaseFast)");
+    const d1_run = b.addRunArtifact(d1);
+    d1_run.setCwd(b.path("."));
+    d1_run.addPassthruArgs();
+    d1_run.has_side_effects = true;
+    d1_step.dependOn(&d1_run.step);
 
     // Benchmarks.
     const bench_mod = b.createModule(.{
