@@ -31,6 +31,8 @@ pub const Resident = struct {
     len: Sample,
     /// The playable region stops at the end of its source while audible.
     hits_boundary: bool,
+    /// Samples from the edge to the end of its source.
+    to_source_end: Sample,
     /// Peak magnitude of the 168-sample prefix, linear.
     peak: f32,
     group: bands.Group,
@@ -41,6 +43,7 @@ pub const Match = struct { index: u8, distance: f32 };
 
 pub const Bank = struct {
     pcm: []const i16 = &.{},
+    sources: []const contracts.Source = &.{},
     residents: [max_residents]Resident = undefined,
     count: u8 = 0,
 
@@ -53,7 +56,7 @@ pub const Bank = struct {
     /// source groups, then the earliest remaining fragments if a group is
     /// empty. Deterministic for a given collection.
     pub fn fromCollection(loaded: *const contracts.engine.Loaded, active: contracts.GroupMask) Bank {
-        var bank: Bank = .{ .pcm = loaded.pcm };
+        var bank: Bank = .{ .pcm = loaded.pcm, .sources = loaded.manifest.sources };
         var taken: [max_residents]usize = undefined;
         for ([_]?bands.Group{ .low, .mid, .high, null }) |want| {
             for (loaded.fragments, 0..) |f, fi| {
@@ -121,6 +124,7 @@ pub const Bank = struct {
             .source_sample = f.source_sample,
             .pcm_index = start,
             .len = @intCast(end - start),
+            .to_source_end = src.len() - f.source_sample,
             .hits_boundary = at_source_end and @abs(@as(i32, pcm[end - 1])) > silence_level,
             .peak = peak,
             .group = bands.dominant(&prefix),
@@ -148,6 +152,11 @@ pub const Bank = struct {
             if (best == null or r.group.distance(g) < self.residents[best.?].group.distance(g)) best = @intCast(i);
         }
         return best;
+    }
+
+    pub fn source(self: *const Bank, id: contracts.SourceId) ?contracts.Source {
+        for (self.sources) |s| if (s.source_id == id) return s;
+        return null;
     }
 
     pub fn sample(self: *const Bank, index: u8, pos: Sample) f32 {

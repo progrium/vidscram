@@ -23,6 +23,7 @@ pub const descriptor = @import("descriptor.zig");
 pub const live = @import("live.zig");
 pub const matcher = @import("matcher.zig");
 pub const reference = @import("reference.zig");
+pub const select = @import("select.zig");
 pub const spike_a1 = @import("spike_a1.zig");
 pub const trigger = @import("trigger.zig");
 
@@ -52,7 +53,22 @@ pub const Options = struct {
     /// Test hook: the worker answers with this resident, whatever the
     /// descriptor says. Lets a test tell a late result from the fallback.
     forced_resident: ?u8 = null,
+    /// Answers body jobs. Without one, no body jobs are issued and a
+    /// selection holds until the gate closes or its source ends.
+    body: ?select.Selector = null,
+    /// Simulated worker latency for body decisions.
+    body_handoff: Handoff = .{ .fixed = 1 },
     core: core.Config = .{},
+
+    /// The settings replay and live mode run with: the voice follows the
+    /// input gate and envelope.
+    pub fn performance(settings: contracts.engine.Settings) Options {
+        var opts: Options = .{};
+        opts.core.hold = .gate;
+        opts.core.trigger.gate_threshold = settings.gate_threshold;
+        opts.core.render.output_gain = settings.output_gain;
+        return opts;
+    }
 };
 
 pub const Engine = struct {
@@ -61,6 +77,7 @@ pub const Engine = struct {
     opts: Options,
     active: contracts.GroupMask,
     inflight: [inflight_len]Inflight = @splat(.{}),
+    inflight_body: [inflight_len]InflightBody = @splat(.{}),
     callback: u64 = 0,
     /// Decisions that found no free slot or ring space. Expected 0.
     handoff_overflow: u64 = 0,
@@ -74,17 +91,22 @@ pub const Engine = struct {
         decision: core.Decision = undefined,
     };
 
+    const InflightBody = struct {
+        live: bool = false,
+        release_at: u64 = 0,
+        decision: core.BodyDecision = undefined,
+    };
+
     pub fn init(gpa: std.mem.Allocator, ctx: *const contracts.engine.Context) !Engine {
         _ = gpa; // every buffer is fixed-size and lives in the engine
-        var opts: Options = .{};
-        opts.core.trigger.gate_threshold = ctx.settings.gate_threshold;
-        opts.core.render.output_gain = ctx.settings.output_gain;
-        return initOptions(ctx, opts);
+        return initOptions(ctx, .performance(ctx.settings));
     }
 
     /// The context's collection must outlive the engine: resident attacks
     /// play from its PCM in place.
-    pub fn initOptions(ctx: *const contracts.engine.Context, opts: Options) Engine {
+    pub fn initOptions(ctx: *const contracts.engine.Context, options: Options) Engine {
+        var opts = options;
+        opts.core.body_hops = opts.body != null and opts.core.hold == .gate;
         return .{
             .bank = .fromCollection(ctx.collection, ctx.settings.active_groups),
             .core = .init(opts.core),
@@ -104,6 +126,13 @@ pub const Engine = struct {
             if (f.live and f.release_at <= self.callback) {
                 f.live = false;
                 if (!self.core.decisions.push(f.decision)) self.handoff_overflow += 1;
+            }
+        }
+
+        for (&self.inflight_body) |*f| {
+            if (f.live and f.release_at <= self.callback) {
+                f.live = false;
+                if (!self.core.body_decisions.push(f.decision)) self.handoff_overflow += 1;
             }
         }
 
@@ -129,6 +158,27 @@ pub const Engine = struct {
             };
             slot.* = .{ .live = true, .release_at = self.callback + h, .decision = decision };
         }
+        while (self.core.body_jobs.pop()) |job| {
+            const selector = self.opts.body orelse continue;
+            const answer = selector.select(&job);
+            if (answer.query) |q| rec.emit(.{ .query = q });
+            if (answer.candidate) |c| rec.emit(.{ .candidate = c });
+            const h = self.opts.body_handoff.of(job.event_id);
+            if (h == 0) continue;
+            const slot = for (&self.inflight_body) |*f| {
+                if (!f.live) break f;
+            } else {
+                self.handoff_overflow += 1;
+                continue;
+            };
+            slot.* = .{ .live = true, .release_at = self.callback + h, .decision = .{
+                .event_id = job.event_id,
+                .attack_event = job.attack_event,
+                .observation_end = job.observation_end,
+                .due = job.due,
+                .jump = answer.jump,
+            } };
+        }
         self.callback += 1;
         self.boundary_reads = self.core.stats.boundary_reads;
     }
@@ -148,4 +198,5 @@ pub fn runFake(engine: *Engine, input: []const f32, output: []f32, rec: *Recorde
 test {
     std.testing.refAllDecls(@This());
     _ = @import("tests.zig");
+    _ = @import("tests_body.zig");
 }

@@ -9,6 +9,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const c = @import("contracts");
 const audio = @import("audio");
+const video = @import("video");
 const build_options = @import("build_options");
 const wav = @import("wav.zig");
 const collection_dir = @import("collection_dir.zig");
@@ -167,6 +168,9 @@ fn barcode(frame: []const u8, width: usize) u16 {
 }
 
 fn videoCheck(a: std.mem.Allocator, checks: *Checks, loaded: *const c.engine.Loaded, rec: *const c.causality.Recorder) !void {
+    var any_frames = false;
+    for (loaded.manifest.sources) |s| any_frames = any_frames or s.frames.len > 0;
+    if (!any_frames) return add(a, checks, "video_cursor", .unverified, "collection has no video", .{});
     if (loaded.frames.len == 0) return add(a, checks, "video_cursor", .fail, "missing proxy: frames.pack not found", .{});
     loaded.validateFrames() catch |err| return add(a, checks, "video_cursor", .fail, "proxy table invalid: {s}", .{@errorName(err)});
     const fixture_frame = 160 * 90 * 3;
@@ -180,6 +184,7 @@ fn videoCheck(a: std.mem.Allocator, checks: *Checks, loaded: *const c.engine.Loa
         if (e.transition == .dropped) continue;
         const s = loaded.manifest.source(e.source_id) orelse
             return add(a, checks, "video_cursor", .fail, "event {d}: unknown source {d}", .{ e.event_id, e.source_id });
+        if (s.frames.len == 0) continue; // audio-only source
         const idx = s.frameAt(e.source_cursor) orelse continue; // before first frame: black is correct
         const f = s.frames[idx];
         played += 1;
@@ -190,7 +195,51 @@ fn videoCheck(a: std.mem.Allocator, checks: *Checks, loaded: *const c.engine.Loa
             identified += 1;
         }
     }
-    try add(a, checks, "video_cursor", .pass, "{d} played events resolve to a proxy frame; {d} verified by barcode. Trace level only: D's player not yet driven", .{ played, identified });
+    try add(a, checks, "video_cursor", .pass, "{d} played events resolve to a proxy frame; {d} verified by barcode (trace level)", .{ played, identified });
+}
+
+/// M4: drive lane D's player from the actual render events, write
+/// preview.mp4 and video.jsonl, and verify the frame on screen at every
+/// refresh against the barcode of the source and frame it should show.
+fn previewCheck(
+    a: std.mem.Allocator,
+    gpa: std.mem.Allocator,
+    io: std.Io,
+    out: std.Io.Dir,
+    loaded: *const c.engine.Loaded,
+    rec: *const c.causality.Recorder,
+    duration: usize,
+    checks: *Checks,
+    pcts: *std.ArrayList(c.run_report.Percentiles),
+    misses: *c.run_report.Misses,
+    evidence: *std.ArrayList([]const u8),
+) !void {
+    const name = "video_preview";
+    if (loaded.frames.len == 0) {
+        var any = false;
+        for (loaded.manifest.sources) |s| any = any or s.frames.len > 0;
+        return add(a, checks, name, if (any) .fail else .unverified, "{s}", .{if (any) "missing proxy: frames.pack not found" else "collection has no video"});
+    }
+    var events: std.ArrayList(c.RenderEvent) = .empty;
+    for (rec.items()) |r| switch (r.payload) {
+        .render => |e| try events.append(a, e),
+        else => {},
+    };
+    var st = video.renderPreview(gpa, io, loaded, events.items, out, .{ .duration = @intCast(duration) }) catch |err|
+        return add(a, checks, name, .fail, "renderPreview: {s}", .{@errorName(err)});
+    defer st.deinit(gpa);
+    misses.frame_misses += st.frames_held;
+    try evidence.append(a, "video.jsonl");
+    if (st.mp4_written) try evidence.append(a, "preview.mp4");
+    const lat = try a.alloc(f64, st.cuts.samples.len);
+    for (lat, st.cuts.samples) |*d, x| d.* = @floatFromInt(x);
+    try pcts.append(a, try percentiles(a, "video_cut_to_frame_samples", lat));
+    const status: Status = if (st.identity_mismatches > 0) .fail else if (st.identity_checked == 0) .unverified else .pass;
+    try add(a, checks, name, status, "{d} refreshes, {d} shown, {d} held, {d} obsolete dropped; identity {d} checked, {d} mismatched{s}{s}; mp4 {s}", .{
+        st.refreshes.len,                                 st.frames_shown,        st.frames_held,                              st.obsolete_dropped,
+        st.identity_checked,                              st.identity_mismatches, if (st.first_mismatch != null) ": " else "", st.first_mismatch orelse "",
+        if (st.mp4_written) "written" else "not written",
+    });
 }
 
 pub fn replay(gpa: std.mem.Allocator, io: std.Io, opts: Options) !Outcome {
@@ -407,6 +456,7 @@ fn runChecksWith(
     }
 
     try videoCheck(a, checks, ctx.collection, &run.rec);
+    try previewCheck(a, gpa, io, out, ctx.collection, &run.rec, input.len, checks, pcts, misses, evidence);
 
     // Expected onsets (fixture).
     if (opts.expected) |path| {

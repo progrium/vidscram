@@ -134,7 +134,7 @@ fn bruteForce(gpa: std.mem.Allocator, ix: *const Index, req: Request) ![]c.Candi
     }
     std.mem.sort(c.Candidate, all.items, {}, c.Candidate.retrievalLessThan);
     all.shrinkRetainingCapacity(@min(req.k, all.items.len));
-    if (ix.kind == .body) {
+    if (scan.metricOf(ix.kind) == .l2sq) {
         for (all.items) |*cand| cand.retrieval_distance = @sqrt(cand.retrieval_distance);
         std.sort.insertion(c.Candidate, all.items, {}, c.Candidate.retrievalLessThan);
     }
@@ -303,7 +303,7 @@ test "recall harness: the retrieval metric as scorer is always recalled first" {
     defer gpa.free(qs);
     const Self = struct {
         pub fn score(_: @This(), _: usize, stored: []const f32, q: []const f32) f32 {
-            return scan.distance(.l2sq, stored, q);
+            return scan.distance(.l1, stored, q);
         }
     };
     var out: [64]c.Candidate = undefined;

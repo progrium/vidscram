@@ -7,6 +7,7 @@
 //!   zig build fixtures-golden      rewrite fixtures/golden.zig
 //!   zig build fixtures-long        ten-minute corpus for M5 replay
 //!   zig build bench                retrieval benchmarks
+//!   zig build d1                   D1 video spike (media lane), writes zig-out/d1
 //!   zig build check                E1 unattended check (ci/check.sh adds lane results)
 //!   zig build test-<module>        one module's tests
 //!   zig build b1 -- --out <dir>    perception spike B1
@@ -166,6 +167,7 @@ pub fn build(b: *std.Build) void {
     // Lane experiment runners.
     const runners = [_]struct { step: []const u8, desc: []const u8, path: []const u8, deps: []const []const u8 }{
         .{ .step = "b1", .desc = "Run spike B1 (pass args after --, e.g. -- --out zig-out/b1)", .path = "eval/perception/main.zig", .deps = &.{ "contracts", "fixture", "dsp" } },
+        .{ .step = "d1", .desc = "Run spike D1: numbered footage through import and the video player (use -Doptimize=ReleaseFast; pass -- --minutes N --out DIR)", .path = "media/video/d1/main.zig", .deps = &.{ "contracts", "video", "media_import" } },
         .{ .step = "spike-a1", .desc = "Run spike A1 (pass -- <out-dir> [wall-seconds])", .path = "engine/audio/spike_a1.zig", .deps = &.{ "contracts", "fixture", "clock", "dsp", "search" } },
     };
     for (runners) |r| {
@@ -175,6 +177,9 @@ pub fn build(b: *std.Build) void {
         const run_exe = b.addRunArtifact(exe);
         run_exe.setCwd(b.path("."));
         run_exe.addPassthruArgs();
+        run_exe.has_side_effects = true;
+        // D1 is too slow for CI; compile it with every build instead.
+        if (std.mem.eql(u8, r.step, "d1")) b.getInstallStep().dependOn(&exe.step);
         b.step(r.step, r.desc).dependOn(&run_exe.step);
     }
 

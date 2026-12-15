@@ -46,7 +46,7 @@ pub const Loaded = struct {
     /// Additionally require every frame reference to point into `frames`.
     pub fn validateFrames(self: Loaded) Error!void {
         for (self.manifest.sources) |s| {
-            if (s.frames.len == 0) return error.MissingFrames;
+            if (s.frames.len > 0 and self.frames.len == 0) return error.MissingFrames;
             for (s.frames) |f| if (f.byte_offset + f.byte_len > self.frames.len) return error.FrameOutOfBounds;
         }
     }
