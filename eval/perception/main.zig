@@ -79,9 +79,21 @@ pub fn main(init: std.process.Init) !u8 {
         if (std.fs.path.dirname(f.path)) |d| try out.createDirPath(io, d);
         try out.writeFile(io, .{ .sub_path = f.path, .data = f.bytes });
     }
-    try out.writeFile(io, .{ .sub_path = "summary.md", .data = result.summary });
+    // M2: shortlist recall of the body index against the exact scorer.
+    var m2_results: [2]perception.m2.Result = undefined;
+    for ([_]perception.corpus.Split{ .held_out, .tune }, &m2_results) |split, *r| {
+        const ev = try perception.m2.evaluate(a, &corpus, .{ .split = split });
+        r.* = ev.result;
+        if (split == .held_out) try out.writeFile(io, .{ .sub_path = "m2_choices.jsonl", .data = ev.choices });
+    }
+    var m2_doc: std.Io.Writer.Allocating = .init(a);
+    try perception.contracts.jsonl.writeDocument(&m2_doc.writer, m2_results);
+    try out.writeFile(io, .{ .sub_path = "m2.json", .data = m2_doc.written() });
+    const m2_summary = try perception.m2.summarize(a, &m2_results);
+    try out.writeFile(io, .{ .sub_path = "summary.md", .data = try std.mem.concat(a, u8, &.{ result.summary, m2_summary }) });
 
     try stdout.writeAll(result.summary);
+    try stdout.writeAll(m2_summary);
     try stdout.flush();
     return if (result.report.overall() == .fail) 1 else 0;
 }

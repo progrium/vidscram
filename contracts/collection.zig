@@ -16,7 +16,9 @@ pub const version: u32 = 1;
 /// Bump when descriptor code changes in a way that changes vectors.
 /// Owned by perception (B); collections built with another feature
 /// version are rejected, never silently mixed.
-pub const feature_version: u32 = 1;
+/// 2: the body index vector became the cue-weighted L1 layout
+/// (`dsp.body.indexVector`).
+pub const feature_version: u32 = 2;
 
 /// Rational time base of a source's original presentation timestamps.
 pub const TimeBase = struct {
