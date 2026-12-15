@@ -94,6 +94,12 @@ pub const Render = struct {
 };
 
 pub const Config = struct {
+    /// The onset is moved back from the trigger's threshold crossing by
+    /// at most this many samples (0.67 ms).
+    max_backtrack: Sample = 32,
+    /// Backtracking stops below this fraction of the gate threshold, or
+    /// below twice the noise floor if that is higher.
+    backtrack_gate: f32 = 0.125,
     schedule: clock.Schedule = .{},
     trigger: trigger.Config = .{},
     render: Render = .{},
@@ -115,6 +121,9 @@ pub const Stats = struct {
     /// Pending attacks discarded by a stream gap or panic.
     cleared: u64 = 0,
     gaps: u64 = 0,
+    /// Renderer reads refused because they fell outside the resident's
+    /// playable region. Expected 0.
+    boundary_reads: u64 = 0,
     /// A releasing voice was cut short by a third attack. Expected 0.
     voice_steals: u64 = 0,
     /// Smallest and largest `due - ready` over decisions that played.
@@ -276,6 +285,13 @@ pub const Core = struct {
                 } else if (res.len - v.pos == r.end_fade) {
                     rec.emit(.{ .render = fadeEvent(bank, v.*, now, if (res.hits_boundary) .source_boundary else .none) });
                 }
+                // A voice only ever reads inside its resident's playable
+                // region, which ends at or before its source's pcm_end.
+                if (v.pos < 0 or v.pos >= res.len) {
+                    self.stats.boundary_reads += 1;
+                    v.active = false;
+                    continue;
+                }
                 mixed += Render.voiceSample(bank.sample(v.resident, v.pos), v.gain, env);
                 v.pos += 1;
                 if (v.pos == res.len or (v.released != null and v.released.? == r.release_len)) v.active = false;
@@ -364,8 +380,14 @@ pub const Core = struct {
         for (input, 0..) |s, i| self.history[@intCast(@mod(block_start + @as(Sample, @intCast(i)), history_len))] = s;
         self.history_valid += block;
 
-        if (self.trig.process(block_start, input)) |onset| {
+        const edge_level = @max(2 * self.trig.floor, self.cfg.backtrack_gate * self.cfg.trigger.gate_threshold);
+        if (self.trig.process(block_start, input)) |crossing| {
             self.stats.onsets += 1;
+            // Backtrack from the threshold crossing to the rising edge: the
+            // first sample of the run that stands clear of the noise floor.
+            var onset = crossing;
+            const oldest = @max(crossing - self.cfg.max_backtrack, delivered - self.history_valid);
+            while (onset > oldest and @abs(self.history[@intCast(@mod(onset - 1, history_len))]) > edge_level) onset -= 1;
             if (self.freeSlot()) |p| {
                 p.* = .{
                     .state = .collecting,

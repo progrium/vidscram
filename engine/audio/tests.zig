@@ -60,11 +60,10 @@ test "fixture performance: four hits, each on its due sample with the right soun
             if (e.transition != .attack) continue;
             const hit = fixture.tiny.perf_hits[n];
             n += 1;
-            // The pluck fades in from zero, so its onset is found a few
-            // samples late; kick and hat edges are found within a sample.
+            // The pluck fades in from zero under the noise floor, so its
+            // onset is found a few samples late; kick and hat are exact.
             const onset_error = e.due_sample - 384 - hit.onset;
             std.testing.expect(onset_error >= 0 and onset_error <= @as(Sample, if (hit.sound == .pluck) 10 else 1)) catch |err| {
-                std.debug.print("{t} onset error {d}\n", .{ hit.sound, onset_error });
                 return err;
             };
             try std.testing.expectEqual(e.due_sample, e.actual_sample);

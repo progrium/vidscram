@@ -64,6 +64,8 @@ pub const Engine = struct {
     callback: u64 = 0,
     /// Decisions that found no free slot or ring space. Expected 0.
     handoff_overflow: u64 = 0,
+    /// Renderer reads outside a source's PCM. Expected 0; replay reports it.
+    boundary_reads: u64 = 0,
 
     const inflight_len = 32;
     const Inflight = struct {
@@ -128,6 +130,7 @@ pub const Engine = struct {
             slot.* = .{ .live = true, .release_at = self.callback + h, .decision = decision };
         }
         self.callback += 1;
+        self.boundary_reads = self.core.stats.boundary_reads;
     }
 };
 
