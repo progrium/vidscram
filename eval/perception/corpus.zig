@@ -252,3 +252,23 @@ test "a recorded corpus loads from labels.jsonl" {
     try std.testing.expect(corpus.recordings[0].onset >= 470 and corpus.recordings[0].onset <= 500);
     try std.testing.expect(corpus.recordings[0].samples.len >= corpus.recordings[0].onset + min_tail);
 }
+
+test "the import onset detector finds generated hits within 1 ms" {
+    const dsp = @import("dsp");
+    var corpus = try generate(std.testing.allocator, .{ .sources = 8, .performers = 8, .hits_per_performer = 4 });
+    defer corpus.deinit();
+    var missed: usize = 0;
+    for (corpus.recordings) |r| {
+        const on = try dsp.describe.findOnsets(std.testing.allocator, r.samples);
+        defer std.testing.allocator.free(on);
+        if (on.len == 0) {
+            missed += 1;
+            continue;
+        }
+        try std.testing.expectEqual(@as(usize, 1), on.len);
+        const off = if (on[0] > r.onset) on[0] - r.onset else r.onset - on[0];
+        try std.testing.expect(off <= 48);
+    }
+    // The quietest takes over the loudest room noise may stay under the gate.
+    try std.testing.expect(missed * 50 <= corpus.recordings.len);
+}

@@ -9,6 +9,9 @@
 //!   body.analyze                    history ending now → body.Features
 //!   bodyVector                      body.Features → 32-float index vector
 //!                                   (plain L1 approximates the body score)
+//!   bodyQueryVector                 live history → index vector, or null
+//!   describeSource                  import: one source's PCM → attack and
+//!                                   body fragments with their features
 //!   score.attackScore / bodyScore   exact perceptual distances and costs
 //!   score.weights                   cue weights of an engine preset
 //!   score.levelPenalty              residual level term
@@ -24,6 +27,7 @@ pub const bands = @import("bands.zig");
 pub const attack = @import("attack.zig");
 pub const body = @import("body.zig");
 pub const score = @import("score.zig");
+pub const describe = @import("describe.zig");
 pub const History = @import("history.zig").History;
 
 pub const AttackFeatures = attack.Features;
@@ -36,6 +40,10 @@ pub const Scored = score.Scored;
 pub const attackFeatures = attack.attackFeatures;
 pub const attackVector = attack.attackVector;
 pub const bodyVector = body.indexVector;
+pub const bodyQueryVector = describe.bodyQueryVector;
+pub const describeSource = describe.describeSource;
+pub const describeSourceI16 = describe.describeSourceI16;
+pub const Description = describe.Description;
 pub const attackScore = score.attackScore;
 pub const bodyScore = score.bodyScore;
 pub const levelPenalty = score.levelPenalty;
