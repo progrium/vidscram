@@ -992,20 +992,24 @@ fn report(a: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, dir_path: []const u
         });
     }
 
+    // Onsets: the trigger's, or in ideal mode (no trigger) the sounds that
+    // started from silence.
+    const onsets = if (rt.ideal != null) attacks else core.onsets;
+
     // Input level: silence from the mic usually means no permission.
     if (mic and real) {
         const silent = rt.input_peak < 0.0003; // -70 dBFS
         try add(a, &checks, "input_signal", if (silent) .fail else .pass, "input peak {d:.1} dBFS, rms {d:.1} dBFS, {d} clipped samples, {d} onsets{s}", .{
-            raw.input_peak_dbfs, raw.input_rms_dbfs, rt.input_clipped, core.onsets,
+            raw.input_peak_dbfs, raw.input_rms_dbfs, rt.input_clipped, onsets,
             if (silent)
                 "; the microphone delivered silence: allow your terminal app under System Settings > Privacy & Security > Microphone, check --input, then rerun"
-            else if (core.onsets == 0)
+            else if (onsets == 0)
                 try std.fmt.allocPrint(a, "; no onsets: the input never cleared the gate ({d:.1} dBFS); lower it with --gate, e.g. --gate {d:.4}", .{ dbfs(x.opts.settings.gate_threshold), rt.input_peak / 4 })
             else
                 "",
         });
     } else {
-        try add(a, &checks, "input_signal", .unverified, "input replaced by {s}; peak {d:.1} dBFS, {d} onsets", .{ if (mic) "silence (fake device)" else raw.input_source, raw.input_peak_dbfs, core.onsets });
+        try add(a, &checks, "input_signal", .unverified, "input replaced by {s}; peak {d:.1} dBFS, {d} onsets", .{ if (mic) "silence (fake device)" else raw.input_source, raw.input_peak_dbfs, onsets });
     }
 
     if (rt.feedback_guard) |k| try add(a, &checks, "feedback_guard", .unverified, "on at {d:.0} dB: {d} of {d} mic blocks were quieter than the output's echo level and were ignored", .{ dbfs(k), rt.guarded_blocks, raw.callbacks });

@@ -1,20 +1,35 @@
 name: ci
 
+# PR checks: test, macOS cross-compile, bench and the M5 replay on the
+# 30-second corpus run as parallel jobs on cached Zig. The
+# ten-minute M5 replay lives in m5.yml (pushes to main, nightly, and on
+# demand).
+
 on:
   push:
     branches: [main, integration]
   pull_request:
 
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  SAVE_CACHE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+
 jobs:
-  linux:
+  test:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - name: Install FFmpeg
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
-      - name: Install pinned Zig
-        run: echo "$(ci/install-zig.sh "$RUNNER_TEMP/zig")" >> "$GITHUB_PATH"
-      - run: zig version
+        run: |
+          sudo apt-get install -y --no-install-recommends ffmpeg ||
+            { sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg; }
+      - uses: ./.github/actions/setup-zig
+        with:
+          cache-name: test
       - name: Format
         run: zig fmt --check build.zig build.zig.zon contracts fixtures cmd engine eval bench tools media
       - name: Build
@@ -39,30 +54,79 @@ jobs:
         with:
           name: live-fake-report
           path: zig-out/live-fake/
+      - uses: actions/cache/save@v4
+        if: env.SAVE_CACHE == 'true'
+        with:
+          path: |
+            ~/.cache/zig-global
+            ~/.cache/zig-local
+          key: zig-build-test-${{ runner.os }}-${{ env.ZIG_VERSION }}-${{ github.sha }}
+
+  macos:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-zig
+        with:
+          cache-name: macos
       - name: macOS build (Core Audio and AppKit through dlopen, no SDK)
         run: zig build -Dtarget=aarch64-macos -Doptimize=ReleaseFast -Dcommit="$(git rev-parse --short HEAD)" -p zig-out/macos --summary all
       - uses: actions/upload-artifact@v4
         with:
           name: hackz-aarch64-macos
           path: zig-out/macos/bin/hackz
+      - uses: actions/cache/save@v4
+        if: env.SAVE_CACHE == 'true'
+        with:
+          path: |
+            ~/.cache/zig-global
+            ~/.cache/zig-local
+          key: zig-build-macos-${{ runner.os }}-${{ env.ZIG_VERSION }}-${{ github.sha }}
+
+  bench:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-zig
+        with:
+          cache-name: bench
       - name: Release build and bench
         run: zig build bench -Doptimize=ReleaseFast
+      - uses: actions/cache/save@v4
+        if: env.SAVE_CACHE == 'true'
+        with:
+          path: |
+            ~/.cache/zig-global
+            ~/.cache/zig-local
+          key: zig-build-bench-${{ runner.os }}-${{ env.ZIG_VERSION }}-${{ github.sha }}
 
-  m5:
+  replay:
     runs-on: ubuntu-24.04
-    needs: linux
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - name: Install FFmpeg
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
-      - name: Install pinned Zig
-        run: echo "$(ci/install-zig.sh "$RUNNER_TEMP/zig")" >> "$GITHUB_PATH"
-      - name: Ten-minute replay (M5)
-        run: ci/m5.sh
+        run: |
+          sudo apt-get install -y --no-install-recommends ffmpeg ||
+            { sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg; }
+      - uses: ./.github/actions/setup-zig
+        with:
+          cache-name: replay
+      - name: Replay on the 30-second corpus (every M5 check, PR-sized)
+        run: M5_CORPUS=short ci/m5.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: m5-report
+          name: m5-short-report
           path: |
             zig-out/m5/run/report.json
             zig-out/m5/run/trace.jsonl
+      - uses: actions/cache/save@v4
+        if: env.SAVE_CACHE == 'true'
+        with:
+          path: |
+            ~/.cache/zig-global
+            ~/.cache/zig-local
+          key: zig-build-replay-${{ runner.os }}-${{ env.ZIG_VERSION }}-${{ github.sha }}

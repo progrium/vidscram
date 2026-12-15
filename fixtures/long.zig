@@ -22,6 +22,21 @@ pub const source_len: Sample = 60 * 48_000;
 pub const excerpt_len: Sample = 10 * 48_000;
 pub const excerpt_count = 60;
 pub const perf_len: Sample = excerpt_len * excerpt_count;
+
+/// Corpus sizes. `full` is the ten-minute M5 corpus above; `short` is the
+/// same generator at a minute-long scale (10 × 12 s sources, 30 s
+/// performance of 2 s excerpts) for the replay smoke run on every PR.
+pub const Spec = struct {
+    source_len: Sample,
+    excerpt_len: Sample,
+    excerpt_count: usize,
+
+    pub fn perfLen(comptime s: Spec) Sample {
+        return s.excerpt_len * @as(Sample, s.excerpt_count);
+    }
+};
+pub const full: Spec = .{ .source_len = source_len, .excerpt_len = excerpt_len, .excerpt_count = excerpt_count };
+pub const short: Spec = .{ .source_len = 12 * 48_000, .excerpt_len = 2 * 48_000, .excerpt_count = 15 };
 pub const frame_w = 32;
 pub const frame_h = 18;
 pub const frame_bytes = frame_w * frame_h * 3;
@@ -101,12 +116,18 @@ fn synthEvent(out: []f64, rng: *c.SplitMix64) Sample {
 }
 
 pub fn sourceSamples(gpa: std.mem.Allocator, id: c.SourceId) ![]i16 {
-    const acc = try gpa.alloc(f64, @intCast(source_len));
+    return sourceSamplesLen(gpa, id, source_len);
+}
+
+/// Source `id` at `samples` samples: the same events as the full-length
+/// source, cut short.
+pub fn sourceSamplesLen(gpa: std.mem.Allocator, id: c.SourceId, samples: Sample) ![]i16 {
+    const acc = try gpa.alloc(f64, @intCast(samples));
     defer gpa.free(acc);
     @memset(acc, 0);
     var rng = c.SplitMix64.init(seed ^ (0x1000 + @as(u64, id)));
     var pos: Sample = 2400 + @as(Sample, @intCast(rng.next() % 4800));
-    while (pos < source_len - 4800) {
+    while (pos < samples - 4800) {
         const len = synthEvent(acc[@intCast(pos)..], &rng);
         // Overlap sometimes, otherwise leave a gap of up to 400 ms.
         const gap: Sample = @intCast(rng.next() % 19200);
@@ -118,26 +139,30 @@ pub fn sourceSamples(gpa: std.mem.Allocator, id: c.SourceId) ![]i16 {
 }
 
 pub fn truthTable() [excerpt_count]Truth {
+    return truthTableFor(full);
+}
+
+pub fn truthTableFor(comptime spec: Spec) [spec.excerpt_count]Truth {
     var rng = c.SplitMix64.init(seed ^ 0x2000);
-    var out: [excerpt_count]Truth = undefined;
+    var out: [spec.excerpt_count]Truth = undefined;
     for (&out, 0..) |*t, i| {
         t.* = .{
-            .perf_start = @as(Sample, @intCast(i)) * excerpt_len,
-            .len = excerpt_len,
+            .perf_start = @as(Sample, @intCast(i)) * spec.excerpt_len,
+            .len = spec.excerpt_len,
             .source_id = @intCast(rng.next() % source_count),
-            .source_sample = @intCast(rng.next() % @as(u64, @intCast(source_len - excerpt_len))),
+            .source_sample = @intCast(rng.next() % @as(u64, @intCast(spec.source_len - spec.excerpt_len))),
             .gain = @floatCast(0.5 + 0.5 * rng.float()),
         };
     }
     return out;
 }
 
-fn videoFrameCount() usize {
-    return @intCast(@divExact(source_len * fps, c.sample_rate));
+fn videoFrameCount(len: Sample) usize {
+    return @intCast(@divExact(len * fps, c.sample_rate));
 }
 
 fn frames(gpa: std.mem.Allocator, id: c.SourceId, pcm: []const i16) ![]u8 {
-    const count = videoFrameCount();
+    const count = videoFrameCount(@intCast(pcm.len));
     const buf = try gpa.alloc(u8, count * frame_bytes);
     const spf: usize = @intCast(@divExact(c.sample_rate, fps));
     for (0..count) |i| {
@@ -158,21 +183,21 @@ fn frames(gpa: std.mem.Allocator, id: c.SourceId, pcm: []const i16) ![]u8 {
     return buf;
 }
 
-/// Write the long fixture into `dir`. Large: about 115 MB.
-pub fn write(gpa: std.mem.Allocator, io: std.Io, dir: std.Io.Dir) !void {
+/// Write the corpus into `dir`. `full` is large: about 115 MB.
+pub fn write(gpa: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, comptime spec: Spec) !void {
     var arena_state = std.heap.ArenaAllocator.init(gpa);
     defer arena_state.deinit();
     const a = arena_state.allocator();
     try dir.createDirPath(io, "collection");
     try dir.createDirPath(io, "media");
 
-    const pcm = try a.alloc(i16, @intCast(source_len * source_count));
+    const pcm = try a.alloc(i16, @intCast(spec.source_len * source_count));
     var pack: std.ArrayList(u8) = .empty;
     var sources: [source_count]c.Source = undefined;
     for (0..source_count) |i| {
         const id: c.SourceId = @intCast(i);
-        const samples = try sourceSamples(a, id);
-        const start: Sample = @as(Sample, @intCast(i)) * source_len;
+        const samples = try sourceSamplesLen(a, id, spec.source_len);
+        const start: Sample = @as(Sample, @intCast(i)) * spec.source_len;
         @memcpy(pcm[@intCast(start)..][0..samples.len], samples);
         const wav = try tiny.encodeWav(a, samples);
         const stem = try std.fmt.allocPrint(a, "src{d}.wav", .{i});
@@ -180,7 +205,7 @@ pub fn write(gpa: std.mem.Allocator, io: std.Io, dir: std.Io.Dir) !void {
         var h: [32]u8 = undefined;
         std.crypto.hash.sha2.Sha256.hash(wav, &h, .{});
         const rgb = try frames(a, id, samples);
-        const refs = try a.alloc(c.collection.FrameRef, videoFrameCount());
+        const refs = try a.alloc(c.collection.FrameRef, videoFrameCount(spec.source_len));
         for (refs, 0..) |*f, fi| f.* = .{ .pts = @divFloor(@as(i64, @intCast(fi)) * 1000 * 2 + fps, 2 * fps), .byte_offset = pack.items.len + fi * frame_bytes, .byte_len = frame_bytes };
         try pack.appendSlice(a, rgb);
         sources[i] = .{
@@ -189,7 +214,7 @@ pub fn write(gpa: std.mem.Allocator, io: std.Io, dir: std.Io.Dir) !void {
             .path = stem,
             .hash = try std.fmt.allocPrint(a, "sha256:{s}", .{&c.types.hexDigest(h)}),
             .pcm_start = start,
-            .pcm_end = start + source_len,
+            .pcm_end = start + spec.source_len,
             .time_base = tiny.time_base,
             .audio_pts_origin = 0,
             .video_pts_origin = 0,
@@ -207,11 +232,11 @@ pub fn write(gpa: std.mem.Allocator, io: std.Io, dir: std.Io.Dir) !void {
     try dir.writeFile(io, .{ .sub_path = "collection/audio.pcm", .data = std.mem.sliceAsBytes(pcm) });
     try dir.writeFile(io, .{ .sub_path = "collection/frames.pack", .data = pack.items });
 
-    const truth = truthTable();
-    const perf = try a.alloc(i16, @intCast(perf_len));
+    const truth = truthTableFor(spec);
+    const perf = try a.alloc(i16, @intCast(spec.perfLen()));
     var noise = c.SplitMix64.init(seed ^ 0x3000);
     for (truth) |t| {
-        const src = pcm[@intCast(t.source_id * source_len + t.source_sample)..][0..@intCast(t.len)];
+        const src = pcm[@intCast(t.source_id * spec.source_len + t.source_sample)..][0..@intCast(t.len)];
         for (perf[@intCast(t.perf_start)..][0..@intCast(t.len)], src) |*o, x| {
             const v = @as(f64, @floatFromInt(x)) / 32767.0 * t.gain + 0.001 * noise.signed();
             o.* = tiny.quantize(v);
@@ -237,4 +262,10 @@ test "long fixture sources are deterministic and non-silent" {
     try std.testing.expect(loud > a.len / 4);
     const t = truthTable();
     for (t) |x| try std.testing.expect(x.source_sample + x.len <= source_len);
+    const ts = truthTableFor(short);
+    for (ts) |x| try std.testing.expect(x.source_sample + x.len <= short.source_len);
+    // The short corpus is a prefix of the full one.
+    const p = try sourceSamplesLen(gpa, 3, short.source_len);
+    defer gpa.free(p);
+    try std.testing.expectEqualSlices(i16, a[0 .. p.len - 4800 * 8], p[0 .. p.len - 4800 * 8]);
 }
