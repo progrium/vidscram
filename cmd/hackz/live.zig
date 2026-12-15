@@ -73,8 +73,8 @@ pub const usage =
     \\           --no-video --no-record    no window; no in.wav/out.wav
     \\           --device fake             wall-clock fake device (CI, no audio hardware)
     \\           --gate <lin> --gain <lin> --continuity <0..1>
-    \\           --mode scramble|units|ideal  how sound is picked (default scramble;
-    \\                                     ideal plays each 10 ms of input 10 ms later)
+    \\           --mode beats|scramble|units|ideal  how sound is picked (default beats:
+    \\                                     the original's way, whole sixteenth notes)
     \\           --feedback-guard <dB>|off ignore mic blocks quieter than the output peak
     \\                                     minus dB (default -12 on built-in speakers)
     \\           --out <run-dir>           default runs/live-<unix time>
@@ -433,6 +433,22 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, opts: Options, out: *std.Io.Write
         rt.input = .{ .stress = .init(loaded.pcm, starts.items, room.items, opts.seed) };
     }
 
+    // Mode.beats: the callback does everything; the worker idles.
+    var beats_index: ?audio.beats.Index = null;
+    defer if (beats_index) |*bi| bi.deinit(gpa);
+    if (opts.settings.mode == .beats) {
+        beats_index = try audio.beats.Index.build(gpa, loaded);
+        const bi = &beats_index.?;
+        if (bi.reps.len == 0) {
+            try out.writeAll("--mode beats found nothing audible to cut into units in this collection\n");
+            return 64;
+        }
+        try out.print("beats: {d:.1} BPM, {d} sixteenth-long units of {d:.0} ms (8 start offsets per sixteenth), {d} distinct sounds\n", .{ bi.bpm, bi.units.len, @as(f64, @floatFromInt(bi.slice_len)) / 48.0, bi.reps.len });
+        const p = try a.create(audio.beats.Player);
+        p.* = .init(bi, loaded.manifest.sources, opts.settings);
+        rt.beats = p;
+    }
+
     // Mode.ideal: frames go to the ideal matcher, not the engine's core.
     var ideal_col: ?search.Collection = null;
     defer if (ideal_col) |*col| col.deinit(gpa);
@@ -668,7 +684,11 @@ fn printHeader(out: *std.Io.Writer, opts: Options, kind: DeviceKind, device: Dev
         .@"rapid-cuts" => "stress rapid-cuts (generated hits, mic ignored)",
         .none => "microphone",
     };
-    try out.print("input source: {s}\nmode: {s}{s}\n", .{ src, @tagName(opts.settings.mode), if (opts.settings.mode == .ideal) " (each 10 ms of input plays 10 ms + 8 ms later)" else "" });
+    try out.print("input source: {s}\nmode: {s}{s}\n", .{ src, @tagName(opts.settings.mode), switch (opts.settings.mode) {
+        .ideal => " (each 10 ms of input plays 10 ms + 8 ms later)",
+        .beats => " (each sixteenth-note slice of input is answered one slice later by the source sixteenth that sounds most like it)",
+        else => "",
+    } });
     if (vid.window != null) {
         try out.print("video: window {d}x{d} (Esc or close it to stop)\n", .{ vid.dims.width, vid.dims.height });
     } else if (vid.hasVideo()) {
@@ -962,7 +982,9 @@ fn report(a: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, dir_path: []const u
         // On the fake device the scheduler is whatever machine runs it
         // (often a shared CI runner): report, never fail.
         const worker_status: Status = if (attacks + core.fallbacks == 0) .unverified else if (worker_ok) .pass else if (real) .fail else .unverified;
-        if (rt.ideal) |l| {
+        if (rt.beats) |b| {
+            try add(a, &checks, "worker_on_time", if (b.slices == 0) .unverified else if (b.dropped == 0) .pass else if (real) .fail else .unverified, "mode beats: {d} slices heard ({d} silent), {d} units played, {d} dropped", .{ b.slices, b.silent_slices, b.events, b.dropped });
+        } else if (rt.ideal) |l| {
             const bad = l.late + l.jobs_dropped;
             try add(a, &checks, "worker_on_time", if (l.frames == 0) .unverified else if (bad == 0) .pass else if (real) .fail else .unverified, "mode ideal: {d} frames of 10 ms, {d} events played, {d} decisions late (dropped, audio continued), {d} jobs dropped", .{ l.frames, l.events, l.late, l.jobs_dropped });
         } else try add(a, &checks, "worker_on_time", worker_status, "{d} onsets: {d} attacks played the worker's choice, {d} fell back to a resident at the deadline; body jobs {d}: {d} cuts, {d} continues, {d} late, {d} stale", .{

@@ -74,6 +74,12 @@ pub const Preset = enum { percussion, speech, melody };
 
 /// How the engine picks what to play.
 pub const Mode = enum {
+    /// The original Scrambled Hackz scheme (engine/audio/beats.zig): the
+    /// source cut into sixteenth notes, the performance cut into slices
+    /// of that length, and each slice answered one slice later by the
+    /// whole sixteenth that sounds most like it. The command line's
+    /// default.
+    beats,
     /// Re-match every 5 ms against any position in the collection; cut
     /// when something closer turns up (the continuity knob prices cuts).
     scramble,

@@ -20,6 +20,8 @@ const block = contracts.block_frames;
 
 pub const bands = @import("bands.zig");
 pub const bank = @import("bank.zig");
+pub const beats = @import("beats.zig");
+pub const beats_eval = @import("beats_eval.zig");
 pub const core = @import("core.zig");
 pub const coreaudio = @import("coreaudio.zig");
 pub const ideal = @import("ideal.zig");
