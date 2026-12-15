@@ -22,6 +22,7 @@ pub const bands = @import("bands.zig");
 pub const bank = @import("bank.zig");
 pub const core = @import("core.zig");
 pub const coreaudio = @import("coreaudio.zig");
+pub const ideal = @import("ideal.zig");
 pub const descriptor = @import("descriptor.zig");
 pub const live = @import("live.zig");
 pub const matcher = @import("matcher.zig");

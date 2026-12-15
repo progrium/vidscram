@@ -16,6 +16,7 @@ const Core = core_mod.Core;
 const Bank = @import("bank.zig").Bank;
 const matcher = @import("matcher.zig");
 const select = @import("select.zig");
+const ideal = @import("ideal.zig");
 const Engine = @import("root.zig").Engine;
 const builtin = @import("builtin");
 
@@ -31,6 +32,8 @@ pub const Worker = struct {
     /// Answers body jobs (live mode). Without one body jobs are left in
     /// their ring and the callback counts them as dropped.
     body: ?select.Selector = null,
+    /// Mode.ideal: answer the per-frame jobs instead.
+    ideal: ?*ideal.Live = null,
     /// Where the worker's queries and candidates go (live trace). The
     /// worker is the ring's only producer.
     records: ?*RecordRing = null,
@@ -70,6 +73,11 @@ pub const Worker = struct {
         raisePriority();
         var idle_since: ?i96 = null;
         while (!self.stop.load(.acquire)) {
+            if (self.ideal) |l| if (l.solve()) {
+                idle_since = null;
+                _ = self.solved.fetchAdd(1, .monotonic);
+                continue;
+            };
             if (self.core.jobs.pop()) |job| {
                 idle_since = null;
                 self.attack(&job);
@@ -340,9 +348,18 @@ pub const Status = struct {
 /// The callback side of a live run.
 pub const Runtime = struct {
     engine: *Engine,
+    /// Mode.ideal: render through this instead of the engine's core.
+    ideal: ?*ideal.Live = null,
     io: std.Io,
     rec: contracts.causality.Recorder,
     input: InputSource = .device,
+    /// Feedback guard for open speakers: a mic block quieter than this
+    /// fraction of the recent output peak is treated as the speakers'
+    /// echo and fed to the engine as silence. Null: off.
+    feedback_guard: ?f32 = null,
+    out_env: f32 = 0,
+    /// Mic blocks silenced by the guard.
+    guarded_blocks: u64 = 0,
     /// Next block's first sample on the duplex engine clock.
     block_start: Sample = 0,
     callbacks_seen: std.atomic.Value(u64) = .init(0),
@@ -414,11 +431,19 @@ pub const Runtime = struct {
             if (m >= 0.999) self.input_clipped += 1;
         }
         self.input_samples += block;
+        if (self.feedback_guard) |k| {
+            if (block_peak < k * self.out_env) {
+                in = @splat(0);
+                self.guarded_blocks += 1;
+            }
+        }
 
         const core = &self.engine.core;
         self.rec.len = 0;
         self.rec.delivered_end = self.block_start + block;
-        core.process(&self.engine.bank, self.block_start, &in, output, &self.rec);
+        if (self.ideal) |l| {
+            l.process(self.block_start, &in, output, &self.rec);
+        } else core.process(&self.engine.bank, self.block_start, &in, output, &self.rec);
         if (self.rec.overflow) {
             self.recorder_overflow += 1;
             self.rec.overflow = false;
@@ -432,7 +457,11 @@ pub const Runtime = struct {
                 else => {},
             }
         }
-        for (output) |x| self.output_peak = @max(self.output_peak, @abs(x));
+        var out_peak: f32 = 0;
+        for (output) |x| out_peak = @max(out_peak, @abs(x));
+        self.output_peak = @max(self.output_peak, out_peak);
+        // Held for about 100 ms: longer than the speaker-to-mic round trip.
+        self.out_env = @max(out_peak, self.out_env * 0.98675);
         if (self.record_audio and !self.audio.push(.{ .start = self.block_start, .in = in, .out = output.* })) self.audio_dropped += 1;
 
         self.block_start += block;
@@ -445,7 +474,7 @@ pub const Runtime = struct {
         if (dt > Status.deadline_ns) _ = self.status.slow.fetchAdd(1, .monotonic);
         _ = self.status.max_ns.fetchMax(dt, .monotonic);
         _ = self.status.input_peak_bits.fetchMax(@bitCast(block_peak), .monotonic);
-        self.status.onsets.store(core.stats.onsets, .monotonic);
+        self.status.onsets.store(if (self.ideal) |l| l.events else core.stats.onsets, .monotonic);
         return dt;
     }
 };
