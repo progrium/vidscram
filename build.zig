@@ -13,8 +13,9 @@
 //!   zig build b1 -- --out <dir>    perception spike B1
 //!   zig build spike-a1             audio spike A1
 //!
-//! The headless build links no Apple frameworks; the Core Audio adapter
-//! will be added behind a target check so Linux CI builds everything.
+//! No Apple framework is linked: live mode opens Core Audio, AppKit and
+//! CoreGraphics with dlopen at run time, so `-Dtarget=aarch64-macos`
+//! cross-compiles from Linux without an SDK.
 
 const std = @import("std");
 const ffmpeg = @import("fixtures/ffmpeg.zig");

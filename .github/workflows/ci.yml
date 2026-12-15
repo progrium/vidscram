@@ -32,8 +32,19 @@ jobs:
         with:
           name: check-report
           path: zig-out/check/
-      - name: Headless build for macOS (no Apple frameworks)
-        run: zig build -Dtarget=aarch64-macos --summary all
+      - name: Live mode on the fake device (M6 plumbing)
+        run: ci/live-fake.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-fake-report
+          path: zig-out/live-fake/
+      - name: macOS build (Core Audio and AppKit through dlopen, no SDK)
+        run: zig build -Dtarget=aarch64-macos -Doptimize=ReleaseFast -Dcommit="$(git rev-parse --short HEAD)" -p zig-out/macos --summary all
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hackz-aarch64-macos
+          path: zig-out/macos/bin/hackz
       - name: Release build and bench
         run: zig build bench -Doptimize=ReleaseFast
 

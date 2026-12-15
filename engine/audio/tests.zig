@@ -266,3 +266,66 @@ test "an empty collection plays nothing and says why" {
     };
     try std.testing.expectEqual(@as(usize, 1), no_candidate);
 }
+
+test "live runtime: fake device, real worker, stress input" {
+    const io = std.testing.io;
+    const rig = try a1.Rig.create(gpa);
+    defer rig.destroy(gpa);
+    var engine = try audio.Engine.init(gpa, &rig.ctx);
+    defer engine.deinit(gpa);
+    const rt = try audio.live.Runtime.init(gpa, io, &engine);
+    defer rt.deinit(gpa);
+    rt.record_audio = false;
+    // No attack starts: synthetic bursts every 50-150 ms.
+    rt.input = .{ .stress = .init(rig.loaded.pcm, &.{}, &.{}, 7) };
+    const records = try gpa.create(audio.live.RecordRing);
+    defer gpa.destroy(records);
+    records.* = .{};
+    var worker: audio.live.Worker = .{ .core = &engine.core, .bank = &engine.bank, .io = io, .records = records, .callbacks_seen = &rt.callbacks_seen };
+    var dev: audio.live.FakeDevice = .{ .rt = rt };
+    try worker.start();
+    try dev.start();
+    std.Io.sleep(io, .fromMilliseconds(600), .awake) catch {};
+    dev.join();
+    worker.join();
+
+    const n = rt.callbacks_seen.load(.monotonic);
+    try std.testing.expect(n > 150);
+    try std.testing.expectEqual(n, rt.timing.total);
+    try std.testing.expectEqual(@as(Sample, @intCast(n * 64)), rt.block_start);
+    try std.testing.expect(engine.core.stats.onsets > 0);
+    try std.testing.expectEqual(@as(u64, 0), rt.records_dropped + rt.events_dropped + rt.recorder_overflow);
+    try std.testing.expectEqual(@as(u64, 0), engine.core.stats.jobs_dropped);
+    // Every onset reached the worker, and its query is in the worker's ring.
+    var queries: u64 = 0;
+    while (records.pop()) |r| queries += @intFromBool(r.payload == .query);
+    try std.testing.expectEqual(worker.solved.load(.monotonic), queries);
+    // The callback's render events are all in its own ring.
+    var renders: u64 = 0;
+    while (rt.records.pop()) |r| renders += @intFromBool(r.payload == .render);
+    var events: u64 = 0;
+    while (rt.events.pop()) |_| events += 1;
+    try std.testing.expectEqual(renders, events);
+}
+
+test "live histogram percentiles" {
+    var h: audio.live.Histogram = .{};
+    for (1..101) |i| h.add(i * 1000 - 1);
+    const p = h.percentiles();
+    try std.testing.expectEqual(@as(u64, 100), p.count);
+    try std.testing.expectEqual(@as(f64, 50_000), p.p50);
+    try std.testing.expectEqual(@as(f64, 99_000), p.p99);
+    try std.testing.expectEqual(@as(f64, 99_999), p.max);
+    try std.testing.expectEqual(@as(u64, 60), h.countAbove(40_000));
+}
+
+test "stress input: hits every 50-150 ms from attack starts" {
+    const rig = try a1.Rig.create(gpa);
+    defer rig.destroy(gpa);
+    const starts = [_]usize{ 4800, 33600 };
+    const room = [_]usize{ 9600, 9600 };
+    var s: audio.live.Stress = .init(rig.loaded.pcm, &starts, &room, 3);
+    var buf: [64]f32 = undefined;
+    for (0..750) |_| s.fill(&buf); // one second
+    try std.testing.expect(s.hits >= 7 and s.hits <= 21);
+}
