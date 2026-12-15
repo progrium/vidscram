@@ -702,6 +702,9 @@ const Raw = struct {
     io_cycle_ns: ?live.Percentiles = null,
     overloads: u64,
     discontinuities: u64 = 0,
+    startup_discontinuities: u64 = 0,
+    startup_flushed_samples: u64 = 0,
+    drift_ppm: f64 = 0,
     starved_blocks: u64 = 0,
     drift_dropped_samples: u64 = 0,
     ring_overflow_samples: u64 = 0,
@@ -846,10 +849,13 @@ fn report(a: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, dir_path: []const u
             raw.io_cycles = s.counters.io_cycles.load(.monotonic);
             raw.io_cycle_ns = io_p;
             raw.discontinuities = s.counters.discontinuities.load(.monotonic);
+            raw.startup_discontinuities = s.counters.startup_discontinuities.load(.monotonic);
+            raw.startup_flushed_samples = s.counters.startup_flushed.load(.monotonic);
             raw.starved_blocks = s.counters.starved_blocks.load(.monotonic);
             raw.drift_dropped_samples = s.counters.drift_dropped.load(.monotonic);
             raw.ring_overflow_samples = s.counters.ring_overflow.load(.monotonic);
             raw.mean_ring_fill_frames = s.meanRingFill();
+            if (raw.callbacks > 0) raw.drift_ppm = 1e6 * @as(f64, @floatFromInt(raw.drift_dropped_samples)) / @as(f64, @floatFromInt(raw.callbacks * c.block_frames));
             const est_ms = s.roundTripFrames(@intCast(c.schedule_offset)) / 48.0;
             raw.estimated_latency_ms = est_ms;
             try pcts.append(a, try pct(a, "io_cycle_wall_ns", .wall, io_p));
@@ -865,8 +871,12 @@ fn report(a: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, dir_path: []const u
             try add(a, &checks, "live_latency_estimate_below_15ms", if (bt or est_ms > 15) .fail else .pass, "estimate {d:.2} ms = input path {d} + input buffer {d} + schedule {d} + output buffer {d} + output path {d} frames + ring {d:.1} (device-reported; not a measurement, see analog_latency_p95_15ms){s}", .{
                 est_ms, s.input.pathFrames(), s.input.buffer_frames, c.schedule_offset, s.output.buffer_frames, s.output.pathFrames(), s.meanRingFill(), if (bt) "; Bluetooth in the path" else "",
             });
+            for ([_]struct { []const u8, *const ca.Side }{ .{ "input", &s.input }, .{ "output", &s.output } }) |side| {
+                const ms = @as(f64, @floatFromInt(side[1].pathFrames())) / 48.0;
+                if (ms > 5) try add(a, &checks, "latency_hint", .unverified, "the {s} device ({s}) alone reports {d:.1} ms of latency; pick a lower-latency device (a USB audio interface or wired headphones) to reach 15 ms", .{ side[0], side[1].device.name(), ms });
+            }
             const losses = raw.discontinuities + raw.starved_blocks + raw.ring_overflow_samples;
-            try add(a, &checks, "device_stream_continuity", if (losses == 0) .pass else .fail, "{d} timestamp discontinuities, {d} engine blocks starved of input, {d} input samples lost to a full ring, {d} trimmed for clock drift (two devices only), mean ring fill {d:.1} frames", .{ raw.discontinuities, raw.starved_blocks, raw.ring_overflow_samples, raw.drift_dropped_samples, raw.mean_ring_fill_frames });
+            try add(a, &checks, "device_stream_continuity", if (losses == 0) .pass else .fail, "{d} timestamp discontinuities, {d} engine blocks starved of input, {d} input samples lost to a full ring, {d} trimmed for clock drift ({d:.0} ppm; two devices only), mean ring fill {d:.1} frames; at start-up {d} timestamp skips and {d} backlog samples dropped", .{ raw.discontinuities, raw.starved_blocks, raw.ring_overflow_samples, raw.drift_dropped_samples, raw.drift_ppm, raw.mean_ring_fill_frames, raw.startup_discontinuities, raw.startup_flushed_samples });
         },
     }
 
