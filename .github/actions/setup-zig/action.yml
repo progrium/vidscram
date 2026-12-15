@@ -1,0 +1,43 @@
+name: setup-zig
+description: >
+  Install the pinned Zig (ci/ZIG_VERSION) from the Actions cache, falling
+  back to ci/install-zig.sh, and restore the Zig build caches. Pushes to
+  main save the build cache; pull requests only restore it.
+inputs:
+  cache-name:
+    description: Name for this job's build cache, so jobs don't share entries.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Pick cache dirs
+      shell: bash
+      run: |
+        echo "ZIG_GLOBAL_CACHE_DIR=$HOME/.cache/zig-global" >> "$GITHUB_ENV"
+        echo "ZIG_LOCAL_CACHE_DIR=$HOME/.cache/zig-local" >> "$GITHUB_ENV"
+        echo "ZIG_VERSION=$(cat ci/ZIG_VERSION)" >> "$GITHUB_ENV"
+    - name: Restore Zig toolchain
+      id: toolchain
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/zig
+        key: zig-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ env.ZIG_VERSION }}
+    - name: Install Zig
+      if: steps.toolchain.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        ci/install-zig.sh "$RUNNER_TEMP/zig" >/dev/null
+        rm -f "$RUNNER_TEMP"/zig/*.tar.xz
+    - name: Put Zig on PATH
+      shell: bash
+      run: |
+        echo "$(ls -d "$RUNNER_TEMP"/zig/zig-*-"$ZIG_VERSION")" >> "$GITHUB_PATH"
+    - name: Restore build cache
+      uses: actions/cache/restore@v4
+      with:
+        path: |
+          ~/.cache/zig-global
+          ~/.cache/zig-local
+        key: zig-build-${{ inputs.cache-name }}-${{ runner.os }}-${{ env.ZIG_VERSION }}-${{ github.sha }}
+        restore-keys: |
+          zig-build-${{ inputs.cache-name }}-${{ runner.os }}-${{ env.ZIG_VERSION }}-

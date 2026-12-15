@@ -436,7 +436,8 @@ fn runChecksWith(
         try add(a, checks, "determinism", if (same) .pass else .fail, "trace {s}, output {s}", .{ trace_hash, out_hash });
     }
 
-    // Causality at evenly spaced block boundaries.
+    // Causality at evenly spaced block boundaries, against the run above
+    // (determinism just showed it reproduces).
     {
         var status: Status = .pass;
         var detail: []const u8 = "";
@@ -444,7 +445,7 @@ fn runChecksWith(
         const cuts = 8;
         for (1..cuts) |k| {
             const cut = (input.len * k / cuts) / c.block_frames * c.block_frames;
-            const r = c.causality.expectCausal(Eng, gpa, ctx, input, cut, opts.seed +% k) catch |err| {
+            const r = c.causality.expectCausalAgainst(Eng, gpa, ctx, input, run.output, run.rec.items(), cut, opts.seed +% k) catch |err| {
                 status = .fail;
                 detail = try std.fmt.allocPrint(a, "cut at {d}: {s}", .{ cut, @errorName(err) });
                 break;
