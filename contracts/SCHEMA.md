@@ -30,9 +30,9 @@ Both index spaces use **L1 distance**. Lane B owns both layouts and defines them
 | Kind | Floats | Layout |
 |---|---|---|
 | attack | 12 | 8 compressed band values, 3 rise values, 1 brightness. Scaled so that L1 is the attack score (spec §5). |
-| body | 32 | Cue-weighted perceptual layout built from `dsp.body.Features`: 24 ERB values, centroid, RMS and high-band fraction of recent hops, periodicity, flatness and pitch. Each group is scaled by its cue's share of the body score, so L1 approximates the perceptual distance. |
+| body | 32 | Cue-weighted perceptual layout built from `dsp.body.Features` (`dsp.bodyQueryVector` live, `dsp.describeSource` at import): 20 ERB values (the lowest eight bands summed in pairs), centroid, RMS and high-band fraction of all four hops, periodicity, flatness and pitch. Each group is scaled by its cue's share of the body score, so L1 approximates the perceptual distance. There are no collection standardization stats. |
 
-Spec §4 originally specified the body index as 24 log-mel energies plus 6 deltas, periodicity and log2 pitch, searched with L2. M2 (`reports/search/M2.md`) measured that layout's recall of the exhaustive perceptual winner at only ~67% in the top 32, even at 256 candidates. The cue-weighted L1 vector reached 92.5% (percussion), 98% (speech) and 98% (melody) on the generated corpus. Following spec §6, the fix went into the features, not the search budget. Real-recording recall is still unverified.
+Spec §4 originally specified the body index as 24 log-mel energies plus 6 deltas, periodicity and log2 pitch, searched with L2. M2 (`reports/search/M2.md`) measured that layout's recall of the exhaustive perceptual winner at only ~67% in the top 32, even at 256 candidates. The final cue-weighted L1 vector (feature_version 2) reaches 98.0% (percussion), 96.8% (speech) and 95.8% (melody) on the ten-minute generated corpus. Following spec §6, the fix went into the features, not the search budget. Real-recording recall is still unverified.
 
 ## JSON lines
 
@@ -58,7 +58,7 @@ Encodings that differ from plain JSON:
 
 ### `perception.bin`
 
-Per-position perceptual features for exact reranking (spec §4). The file is a packed array of `engine/dsp/body.zig` `Features` records: `extern struct`, 152 bytes each, little-endian, no header. `Fragment.features_ref` is the **record index** into this array (byte offset = `features_ref × 152`), or −1 when a fragment has none. The layout belongs to perception (lane B) and is versioned by `feature_version`. A size or field change bumps it, and collections built under another feature version are rejected.
+Per-position perceptual features for exact reranking (spec §4). The file is a packed array of `engine/dsp/body.zig` `Features` records: `extern struct`, 152 bytes each, little-endian, no header. `Fragment.features_ref` is the **record index** into this array (byte offset = `features_ref × 152`), or −1 when a fragment has none. `dsp.describeSource` numbers records per source; the importer offsets them by the running record count when concatenating sources. A body fragment points at its own record. An attack fragment points at the first of three consecutive onset-aligned records (5, 10 and 15 ms after the edge). The layout belongs to perception (lane B) and is versioned by `feature_version`. A size or field change bumps it, and collections built under another feature version are rejected.
 
 ### `query`
 
