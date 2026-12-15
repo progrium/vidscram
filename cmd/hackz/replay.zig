@@ -44,6 +44,8 @@ pub const Options = struct {
     expected: ?[]const u8 = null,
     /// JSON {"trace_sha256","output_sha256"} to compare against.
     golden: ?[]const u8 = null,
+    /// Excerpt table (fixtures/long truth.jsonl): enables body recovery.
+    truth: ?[]const u8 = null,
     /// Write `golden` from this run instead of comparing.
     bless: bool = false,
     inject: Inject = .none,
@@ -442,9 +444,55 @@ fn runChecksWith(
         }
     }
 
-    // Quality checks that need the full engine and real material.
-    try add(a, checks, "body_recovery_95pct", .unverified, "needs the M5 engine and an indexed corpus fed back in", .{});
+    // Body recovery (spec §9.3): with the performance stitched from the
+    // collection itself, body decisions should land on the true source
+    // within ±10 ms.
+    if (opts.truth) |path| {
+        const fixture = @import("fixture");
+        const bytes = try std.Io.Dir.cwd().readFileAlloc(io, path, a, .limited(1 << 24));
+        var truth: std.ArrayList(fixture.long.Truth) = .empty;
+        var it = std.mem.tokenizeScalar(u8, bytes, '\n');
+        while (it.next()) |line| try truth.append(a, try c.jsonl.parse(fixture.long.Truth, a, line));
+        const r = bodyRecovery(ctx.collection, truth.items, run.rec.items());
+        const pct = if (r.scored == 0) 0 else 100.0 * @as(f64, @floatFromInt(r.correct)) / @as(f64, @floatFromInt(r.scored));
+        const status: Status = if (r.scored == 0) .unverified else if (pct >= 95.0) .pass else .fail;
+        try add(a, checks, "body_recovery_95pct", status, "{d} of {d} non-silent body decisions on the true source within 480 samples ({d:.1}%)", .{ r.correct, r.scored, pct });
+    } else {
+        try add(a, checks, "body_recovery_95pct", .unverified, "needs a performance stitched from the collection (--truth, fixtures-long)", .{});
+    }
     _ = perf_len;
+}
+
+pub const Recovery = struct { scored: usize = 0, correct: usize = 0 };
+
+pub const recovery_tolerance: Sample = 480; // 10 ms
+
+pub fn bodyRecovery(loaded: *const c.engine.Loaded, truth: anytype, records: []const c.causality.Record) Recovery {
+    var r: Recovery = .{};
+    for (records) |rec| {
+        const e = switch (rec.payload) {
+            .render => |e| e,
+            else => continue,
+        };
+        if (e.transition != .@"continue" and e.transition != .crossfade) continue;
+        if (e.actual_sample < 0) continue;
+        const i = e.actual_sample - c.schedule_offset;
+        for (truth) |t| {
+            if (i < t.perf_start or i >= t.perf_start + t.len) continue;
+            const ideal = t.source_sample + (i - t.perf_start);
+            const s = loaded.manifest.source(t.source_id) orelse break;
+            const pcm = loaded.sourcePcm(s);
+            const lo: usize = @intCast(@max(0, ideal - 120));
+            const hi: usize = @intCast(@min(s.len(), ideal + 120));
+            var peak: u16 = 0;
+            for (pcm[lo..hi]) |x| peak = @max(peak, @abs(x));
+            if (peak < 300) break; // silent: not scored
+            r.scored += 1;
+            if (e.source_id == t.source_id and @abs(e.source_cursor - ideal) <= recovery_tolerance) r.correct += 1;
+            break;
+        }
+    }
+    return r;
 }
 
 fn finish(

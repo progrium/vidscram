@@ -5,6 +5,7 @@
 //!                                  causality harness, fixture goldens)
 //!   zig build fixtures             generate zig-out/fixtures/tiny
 //!   zig build fixtures-golden      rewrite fixtures/golden.zig
+//!   zig build fixtures-long        ten-minute corpus for M5 replay
 //!   zig build bench                retrieval benchmarks
 //!   zig build check                E1 unattended check (ci/check.sh adds lane results)
 //!   zig build test-<module>        one module's tests
@@ -141,6 +142,16 @@ pub fn build(b: *std.Build) void {
             fixtures_step.dependOn(&b.addInstallFile(out.?, b.fmt("fixtures/tiny/{s}.mkv", .{c.stem})).step);
         }
     }
+
+    const long_step = b.step("fixtures-long", "Generate the ten-minute corpus in zig-out/fixtures/long (~115 MB)");
+    const long_run = b.addRunArtifact(gen);
+    long_run.addArg("--long");
+    const long_dir = long_run.addOutputDirectoryArg("long");
+    long_step.dependOn(&b.addInstallDirectory(.{
+        .source_dir = long_dir,
+        .install_dir = .prefix,
+        .install_subdir = "fixtures/long",
+    }).step);
 
     const golden_step = b.step("fixtures-golden", "Rewrite fixtures/golden.zig from the generator");
     const golden_run = b.addRunArtifact(gen);

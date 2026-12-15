@@ -144,7 +144,7 @@ pub fn framePts(s: SourceSpec, i: usize) i64 {
 const pi = 3.14159265358979323846;
 
 /// sin(2π·turns) with only exact IEEE operations.
-fn sinTurns(turns: f64) f64 {
+pub fn sinTurns(turns: f64) f64 {
     var x = turns - @floor(turns); // [0,1)
     if (x >= 0.5) x -= 1.0; // [-0.5,0.5)
     var r = x * 2.0 * pi; // [-π, π)
@@ -161,7 +161,7 @@ fn sinTurns(turns: f64) f64 {
     return sum;
 }
 
-fn hyper(t: f64, tau: f64) f64 {
+pub fn hyper(t: f64, tau: f64) f64 {
     const d = 1.0 + t / tau;
     return 1.0 / (d * d);
 }
@@ -198,7 +198,7 @@ fn synth(sound: Sound, out: []f64, level: f64, rng: *c.SplitMix64) void {
     }
 }
 
-fn quantize(x: f64) i16 {
+pub fn quantize(x: f64) i16 {
     const clamped = @max(-1.0, @min(1.0, x));
     return @intFromFloat(@floor(clamped * 32767.0 + 0.5));
 }

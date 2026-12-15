@@ -115,6 +115,8 @@ fn run(cmd: Command, args: *Args, init: std.process.Init, out: *std.Io.Writer) !
                     opts.expected = try args.value();
                 } else if (std.mem.eql(u8, f, "--golden")) {
                     opts.golden = try args.value();
+                } else if (std.mem.eql(u8, f, "--truth")) {
+                    opts.truth = try args.value();
                 } else if (std.mem.eql(u8, f, "--bless")) {
                     opts.bless = true;
                 } else if (std.mem.eql(u8, f, "--inject")) {
