@@ -434,7 +434,7 @@ fn mainM2(init: std.process.Init, w: *std.Io.Writer) !void {
     defer gpa.free(qs);
     try w.print("described and indexed in {d:.1} s\n", .{@as(f64, @floatFromInt(now() - t0)) / 1e9});
 
-    const rep = try m2.run(gpa, &corpus, &ix, qs, .logmel, null);
+    const rep = try m2.run(gpa, &corpus, &ix, qs, .logmel, .l2sq);
     try w.writeAll("\n[index vector: standardized log-mel (spec §4, perception's body vector)]\n");
     try m2.print(w, rep);
 
@@ -443,7 +443,7 @@ fn mainM2(init: std.process.Init, w: *std.Io.Writer) !void {
         defer gpa.free(pf);
         var pix = try Index.build(gpa, .body, pf, &corpus.sources);
         defer pix.deinit(gpa);
-        const prep = try m2.run(gpa, &corpus, &pix, qs, .perceptual, null);
+        const prep = try m2.run(gpa, &corpus, &pix, qs, .perceptual, .l2sq);
         try w.writeAll("\n[experiment: index vector laid out from the perceptual cues, L2]\n");
         try m2.print(w, prep);
         const lrep = try m2.run(gpa, &corpus, &pix, qs, .perceptual, .l1);

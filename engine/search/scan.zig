@@ -18,8 +18,9 @@
 //! abandon a block once partial sums exceed the k-th distance, and check
 //! the deadline every `deadline_check_rows` rows.
 //!
-//! Metric: L1 for attacks, L2 for bodies (spec §4). Bodies are ranked by
-//! squared L2 and `retrieval_distance` is its square root. Ties break by
+//! Metric: L1 in both index spaces (contracts/SCHEMA.md "Index vectors").
+//! Squared L2 remains available through `Request.metric` for experiments;
+//! it ranks by squared L2 and reports the square root. Ties break by
 //! fragment ID, so the ranking is a total order (candidate.rank).
 //!
 //! Neither kernel allocates, locks or does I/O, so both may run on the
@@ -73,7 +74,7 @@ pub const Metric = enum { l1, l2sq };
 pub fn metricOf(kind: c.Kind) Metric {
     return switch (kind) {
         .attack => .l1,
-        .body => .l2sq,
+        .body => .l1,
     };
 }
 
@@ -90,7 +91,7 @@ pub const Request = struct {
     k: usize,
     deadline: Deadline = .none,
     precision: Precision = .f16_rerank,
-    /// Override the kind's metric (spec §4: L1 attacks, L2 bodies). For
+    /// Override the kind's metric (L1 for both kinds, SCHEMA.md). For
     /// retrieval-feature experiments; leave null in the engine.
     metric: ?Metric = null,
 };
