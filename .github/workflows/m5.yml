@@ -1,0 +1,46 @@
+name: m5
+
+# M5: the ten-minute headless replay. Too slow for every PR, so it runs on
+# pushes to main, nightly, and on demand (Actions tab > m5 > Run workflow,
+# which can target any branch).
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 7 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: m5-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  m5:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get install -y --no-install-recommends ffmpeg ||
+            { sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg; }
+      - uses: ./.github/actions/setup-zig
+        with:
+          cache-name: m5
+      - name: Ten-minute replay (M5)
+        run: ci/m5.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: m5-report
+          path: |
+            zig-out/m5/run/report.json
+            zig-out/m5/run/trace.jsonl
+      - uses: actions/cache/save@v4
+        if: github.ref == 'refs/heads/main'
+        with:
+          path: |
+            ~/.cache/zig-global
+            ~/.cache/zig-local
+          key: zig-build-m5-${{ runner.os }}-${{ env.ZIG_VERSION }}-${{ github.sha }}
