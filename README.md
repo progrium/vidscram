@@ -2,7 +2,7 @@
 
 A low-latency audiovisual sampling instrument. Beatbox or speak into a microphone and hear, and see, matching fragments of a video collection. Everything lives in one Zig application, `hackz`.
 
-Status: bootstrap. The cross-lane contracts and the seeded fixture are frozen; the engine lanes build on them.
+Status: **replay-tested headless instrument (M5)**. `hackz index` builds a collection, and `hackz replay` plays a WAV performance through the real engine with video. A ten-minute generated replay passes every runnable check: [reports/m5-generated/M5.md](reports/m5-generated/M5.md). Live mode (`hackz live`, Core Audio, M6), physical measurements and listener tests are not done yet and are marked unverified. See [testkit/](testkit/README.md).
 
 ## Build
 
