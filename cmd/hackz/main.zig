@@ -119,6 +119,10 @@ fn run(cmd: Command, args: *Args, init: std.process.Init, out: *std.Io.Writer) !
                     opts.golden = try args.value();
                 } else if (std.mem.eql(u8, f, "--truth")) {
                     opts.truth = try args.value();
+                } else if (std.mem.eql(u8, f, "--continuity")) {
+                    opts.settings.continuity = std.fmt.parseFloat(f32, try args.value()) catch return error.Usage;
+                } else if (std.mem.eql(u8, f, "--preset")) {
+                    opts.settings.preset = std.meta.stringToEnum(contracts.engine.Preset, try args.value()) orelse return error.Usage;
                 } else if (std.mem.eql(u8, f, "--bless")) {
                     opts.bless = true;
                 } else if (std.mem.eql(u8, f, "--inject")) {

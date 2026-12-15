@@ -511,24 +511,73 @@ fn runChecksWith(
         var truth: std.ArrayList(fixture.long.Truth) = .empty;
         var it = std.mem.tokenizeScalar(u8, bytes, '\n');
         while (it.next()) |line| try truth.append(a, try c.jsonl.parse(fixture.long.Truth, a, line));
-        const r = bodyRecovery(ctx.collection, truth.items, run.rec.items());
-        const pct = if (r.scored == 0) 0 else 100.0 * @as(f64, @floatFromInt(r.correct)) / @as(f64, @floatFromInt(r.scored));
-        const status: Status = if (r.scored == 0) .unverified else if (pct >= 95.0) .pass else .fail;
-        try add(a, checks, "body_recovery_95pct", status, "{d} of {d} non-silent body decisions on the true source within 480 samples ({d:.1}%)", .{ r.correct, r.scored, pct });
+        const r = try bodyRecovery(gpa, ctx.collection, truth.items, run.rec.items());
+        const pct = struct {
+            fn f(n: usize, d: usize) f64 {
+                return if (d == 0) 0 else 100.0 * @as(f64, @floatFromInt(n)) / @as(f64, @floatFromInt(d));
+            }
+        }.f;
+        // Pass/fail is judged on uniquely identifiable queries when the
+        // collection has body fragments; otherwise (scripted oracle runs)
+        // on every scored decision.
+        const judged_n = if (r.examined > 0) r.identifiable_correct else r.correct;
+        const judged_d = if (r.examined > 0) r.identifiable else r.scored;
+        const status: Status = if (judged_d < 100) .unverified else if (pct(judged_n, judged_d) >= 95.0) .pass else .fail;
+        try add(a, checks, "body_recovery_95pct", status, "identifiable: {d} of {d} ({d:.1}%, from {d} sampled decisions, margin {d:.2}); all non-silent: {d} of {d} ({d:.1}%) on the true source within {d} samples", .{ r.identifiable_correct, r.identifiable, pct(r.identifiable_correct, r.identifiable), r.examined, unique_margin, r.correct, r.scored, pct(r.correct, r.scored), recovery_tolerance });
     } else {
         try add(a, checks, "body_recovery_95pct", .unverified, "needs a performance stitched from the collection (--truth, fixtures-long)", .{});
     }
     _ = perf_len;
 }
 
-pub const Recovery = struct { scored: usize = 0, correct: usize = 0 };
+pub const Recovery = struct {
+    /// Non-silent body decisions with a known true position.
+    scored: usize = 0,
+    correct: usize = 0,
+    /// Subset whose query vector is uniquely identifiable: its nearest
+    /// body fragment near the truth beats every fragment elsewhere by
+    /// `unique_margin` (spec §9.3 "uniquely identifiable").
+    identifiable: usize = 0,
+    identifiable_correct: usize = 0,
+    /// Decisions examined for identifiability (sampled for speed).
+    examined: usize = 0,
+};
 
 pub const recovery_tolerance: Sample = 480; // 10 ms
 /// Residual attack alignment allowance (spec §3: 1 ms).
 pub const onset_tolerance: Sample = 48;
+/// Distance ratio the truth must win by to count as identifiable; the
+/// same 10% the selector requires to switch during sustained sounds.
+pub const unique_margin: f32 = 1.10;
+/// At most this many decisions are examined for identifiability.
+pub const max_examined: usize = 4000;
 
-pub fn bodyRecovery(loaded: *const c.engine.Loaded, truth: anytype, records: []const c.causality.Record) Recovery {
+fn l1(a: []const f32, b: []const f32) f32 {
+    var d: f32 = 0;
+    for (a, b) |x, y| d += @abs(x - y);
+    return d;
+}
+
+pub fn bodyRecovery(gpa: std.mem.Allocator, loaded: *const c.engine.Loaded, truth: anytype, records: []const c.causality.Record) !Recovery {
     var r: Recovery = .{};
+    var queries: std.AutoHashMapUnmanaged(c.EventId, c.Vector) = .empty;
+    defer queries.deinit(gpa);
+    for (records) |rec| switch (rec.payload) {
+        .query => |q| if (q.kind == .body) try queries.put(gpa, q.event_id, q.vector),
+        else => {},
+    };
+    var body_frags: usize = 0;
+    for (loaded.fragments) |f| body_frags += @intFromBool(f.kind == .body);
+
+    // Count candidates first so identifiability can be sampled evenly.
+    var total: usize = 0;
+    for (records) |rec| switch (rec.payload) {
+        .render => |e| total += @intFromBool((e.transition == .@"continue" or e.transition == .crossfade) and e.actual_sample >= 0),
+        else => {},
+    };
+    const stride = @max(1, (total + max_examined - 1) / max_examined);
+    var seen: usize = 0;
+
     for (records) |rec| {
         const e = switch (rec.payload) {
             .render => |e| e,
@@ -536,6 +585,7 @@ pub fn bodyRecovery(loaded: *const c.engine.Loaded, truth: anytype, records: []c
         };
         if (e.transition != .@"continue" and e.transition != .crossfade) continue;
         if (e.actual_sample < 0) continue;
+        seen += 1;
         const i = e.actual_sample - c.schedule_offset;
         for (truth) |t| {
             if (i < t.perf_start or i >= t.perf_start + t.len) continue;
@@ -548,7 +598,24 @@ pub fn bodyRecovery(loaded: *const c.engine.Loaded, truth: anytype, records: []c
             for (pcm[lo..hi]) |x| peak = @max(peak, @abs(x));
             if (peak < 300) break; // silent: not scored
             r.scored += 1;
-            if (e.source_id == t.source_id and @abs(e.source_cursor - ideal) <= recovery_tolerance) r.correct += 1;
+            const ok = e.source_id == t.source_id and @abs(e.source_cursor - ideal) <= recovery_tolerance;
+            if (ok) r.correct += 1;
+
+            if (body_frags == 0 or seen % stride != 0) break;
+            const qv = queries.get(e.event_id) orelse break;
+            r.examined += 1;
+            var near: f32 = std.math.inf(f32);
+            var far: f32 = std.math.inf(f32);
+            for (loaded.fragments) |f| {
+                if (f.kind != .body) continue;
+                const d = l1(qv.slice(), f.vector.slice());
+                const at_truth = f.source_id == t.source_id and @abs(f.source_sample - ideal) <= recovery_tolerance;
+                if (at_truth) near = @min(near, d) else far = @min(far, d);
+            }
+            if (near * unique_margin <= far) {
+                r.identifiable += 1;
+                if (ok) r.identifiable_correct += 1;
+            }
             break;
         }
     }
