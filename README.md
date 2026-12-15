@@ -22,6 +22,14 @@ zig build fixtures-long        # ten-minute corpus (~115 MB) for the M5 replay
 ci/live-fake.sh                # live mode's threads and report on a fake device (any OS)
 ```
 
+`--mode` picks how sound is chosen (replay and live):
+
+| Mode | What plays |
+|---|---|
+| `scramble` (default) | Every 5 ms, the closest position anywhere in the collection to the last 50 ms of input; cuts when something closer turns up (`--continuity` prices cuts). |
+| `units` | The collection cut at its onsets. A hit picks a unit and may switch only at 5, 10, 25, 50 and 100 ms, comparing the input since the onset with each unit's opening of the same length; then the unit plays on. Keeps longer stretches of the source. |
+| `ideal` | Replay only for now. The closest 10 ms of source for every 10 ms of input, at 10 ms more latency. Follows the input's tone most closely. |
+
 `hackz check` and `hackz replay` write a `report.json` whose checks are `pass`, `fail` or `unverified`. Hardware and listener checks stay unverified until run with the [test kit](testkit/README.md).
 
 ## Layout

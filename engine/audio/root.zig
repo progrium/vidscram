@@ -96,6 +96,9 @@ pub const Engine = struct {
         /// Set when the attack fragments carry real descriptors too.
         attack_index: ?*const search.Collection = null,
         selector: select.SearchSelector,
+        /// Mode.units: the collection's onsets as units, and their selector.
+        units: []select.UnitSelector.Unit = &.{},
+        unit_selector: select.UnitSelector = undefined,
     };
 
     const inflight_len = 32;
@@ -126,7 +129,9 @@ pub const Engine = struct {
             if (f.kind != .body or f.features_ref < 0) continue;
             const ix = try gpa.create(Indexed);
             errdefer gpa.destroy(ix);
+            ix.units = &.{};
             ix.collection = try search.Collection.build(gpa, ctx.collection.fragments, ctx.collection.manifest.sources);
+            errdefer ix.collection.deinit(gpa);
             ix.selector = .{
                 .collection = &ix.collection,
                 .vectorFn = dsp.bodyQueryVector,
@@ -137,6 +142,11 @@ pub const Engine = struct {
                 if (a.kind == .attack and a.features_ref >= 0) break &ix.collection;
             } else null;
             opts.body = ix.selector.selector();
+            if (ctx.settings.mode == .units) {
+                ix.units = try select.UnitSelector.build(gpa, ctx.collection, dsp.bodyQueryVector);
+                ix.unit_selector = .{ .units = ix.units, .vectorFn = dsp.bodyQueryVector };
+                opts.body = ix.unit_selector.selector();
+            }
             indexed = ix;
             break;
         }
@@ -160,6 +170,7 @@ pub const Engine = struct {
 
     pub fn deinit(self: *Engine, gpa: std.mem.Allocator) void {
         if (self.indexed) |ix| {
+            gpa.free(ix.units);
             ix.collection.deinit(gpa);
             gpa.destroy(ix);
         }

@@ -68,6 +68,7 @@ pub const usage =
     \\           --no-video --no-record    no window; no in.wav/out.wav
     \\           --device fake             wall-clock fake device (CI, no audio hardware)
     \\           --gate <lin> --gain <lin> --continuity <0..1>
+    \\           --mode scramble|units     how sound is picked (default scramble)
     \\           --out <run-dir>           default runs/live-<unix time>
     \\
 ;
