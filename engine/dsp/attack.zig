@@ -99,13 +99,14 @@ const default_window: [default_prefix]f32 = blk: {
     break :blk w;
 };
 
-/// Mean-square power per band of one segment (at most `max_prefix`
-/// samples). Normalized by the window energy, so the result does not
-/// depend on the segment length.
-pub fn bandPowers(seg: []const f32, out: *[n_bands]f32) void {
-    std.debug.assert(seg.len <= max_prefix);
-    @memset(out, 0);
-    if (seg.len == 0) return;
+pub const spectrum_bins = Fft.bins;
+pub const fft_size = Fft.size;
+
+/// Windowed power spectrum of one segment (at most `max_prefix` samples),
+/// normalized by the window energy so the bins sum to about the mean
+/// square whatever the segment length.
+pub fn spectrum(seg: []const f32, out: *[spectrum_bins]f32) void {
+    std.debug.assert(seg.len > 0 and seg.len <= max_prefix);
     var re: [Fft.size]f32 = undefined;
     var im: [Fft.size]f32 = undefined;
     var wsum: f32 = 0;
@@ -122,8 +123,15 @@ pub fn bandPowers(seg: []const f32, out: *[n_bands]f32) void {
         }
     }
     @memset(re[seg.len..], 0);
+    Fft.power(&re, &im, 2.0 / (@as(f32, Fft.size) * wsum), out);
+}
+
+/// Mean-square power per band of one segment.
+pub fn bandPowers(seg: []const f32, out: *[n_bands]f32) void {
+    @memset(out, 0);
+    if (seg.len == 0) return;
     var p: [Fft.bins]f32 = undefined;
-    Fft.power(&re, &im, 2.0 / (@as(f32, Fft.size) * wsum), &p);
+    spectrum(seg, &p);
     for (p, bin_band) |v, b| {
         if (b != skip) out[b] += v;
     }

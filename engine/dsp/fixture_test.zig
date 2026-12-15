@@ -68,7 +68,7 @@ test "the pluck settles on its pitch and the hat stays noisy" {
     try std.testing.expect(hat.flatness > pluck.flatness and hat.centroid > pluck.centroid);
     // Silence before the hat is excluded from matching.
     try std.testing.expect(!body.analyze(x[0..2400], null).isActive());
-    const w = score.Preset.percussion.weights();
+    const w = score.weights(.percussion);
     try std.testing.expect(score.bodyScore(&hat, &pluck, w).?.distance > 0.1);
 }
 
@@ -88,7 +88,7 @@ const Matcher = struct {
     const quiet_needed = 480;
     const body_hops = 10;
 
-    pub fn init(_: std.mem.Allocator) !Matcher {
+    pub fn init(_: std.mem.Allocator, _: *const c.engine.Context) !Matcher {
         return .{};
     }
     pub fn deinit(_: *Matcher, _: std.mem.Allocator) void {}
@@ -154,6 +154,10 @@ test "descriptors never depend on samples that were not delivered" {
     const perf = try toFloat(gpa, pcm);
     defer gpa.free(perf);
 
+    // The matcher needs no collection.
+    const empty: c.engine.Loaded = .{ .manifest = .{ .sources = &.{} }, .pcm = &.{}, .fragments = &.{} };
+    const ctx: c.engine.Context = .{ .collection = &empty };
+
     // Cut at every block boundary around each hit, where a look-ahead
     // would change a decision, and sparsely elsewhere.
     var total: usize = 0;
@@ -165,11 +169,11 @@ test "descriptors never depend on samples that were not delivered" {
             if (cut + 128 >= on and cut <= on + 2400 + 128) near = true;
         }
         if (!near and (cut / c.block_frames) % 25 != 0) continue;
-        const r = try c.causality.expectCausal(Matcher, gpa, perf, cut, 0xB1 + cut);
+        const r = try c.causality.expectCausal(Matcher, gpa, &ctx, perf, cut, 0xB1 + cut);
         total += r.compared;
     }
     // The intact run issues one attack and ten body queries per hit.
-    const full = try c.causality.expectCausal(Matcher, gpa, perf, perf.len, 1);
+    const full = try c.causality.expectCausal(Matcher, gpa, &ctx, perf, perf.len, 1);
     try std.testing.expectEqual(fx.perf_hits.len * 11, full.compared);
     try std.testing.expect(total > 0);
 }

@@ -10,6 +10,7 @@
 //!                                   the raw 32-float index vector
 //!   body.Stats.standardize          raw → L2 index vector
 //!   score.attackScore / bodyScore   exact perceptual distances and costs
+//!   score.weights                   cue weights of an engine preset
 //!   score.levelPenalty              residual level term
 //!   History                         rolling input with contiguous tails
 //!
@@ -37,6 +38,7 @@ pub const attackVector = attack.attackVector;
 pub const attackScore = score.attackScore;
 pub const bodyScore = score.bodyScore;
 pub const levelPenalty = score.levelPenalty;
+pub const presetWeights = score.weights;
 
 /// Convert one s16 sample to the float range every descriptor expects.
 pub inline fn fromI16(x: i16) f32 {

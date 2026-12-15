@@ -14,19 +14,16 @@ pub const Weights = struct {
     pitch: f32,
 };
 
-pub const Preset = enum {
-    percussion,
-    speech,
-    melody,
+/// Presets are the engine setting (contracts); their weights live here.
+pub const Preset = c.engine.Preset;
 
-    pub fn weights(p: Preset) Weights {
-        return switch (p) {
-            .percussion => .{ .timbre = 0.30, .dynamics = 0.45, .texture = 0.25, .pitch = 0.00 },
-            .speech => .{ .timbre = 0.50, .dynamics = 0.15, .texture = 0.25, .pitch = 0.10 },
-            .melody => .{ .timbre = 0.30, .dynamics = 0.10, .texture = 0.15, .pitch = 0.45 },
-        };
-    }
-};
+pub fn weights(p: Preset) Weights {
+    return switch (p) {
+        .percussion => .{ .timbre = 0.30, .dynamics = 0.45, .texture = 0.25, .pitch = 0.00 },
+        .speech => .{ .timbre = 0.50, .dynamics = 0.15, .texture = 0.25, .pitch = 0.10 },
+        .melody => .{ .timbre = 0.30, .dynamics = 0.10, .texture = 0.15, .pitch = 0.45 },
+    };
+}
 
 pub const Scored = struct {
     /// Combined perceptual distance in [0, 1]. Lower is closer.
@@ -119,8 +116,8 @@ test "body score is zero for identical features and bounded by one" {
     b.rms = .{ 0, 0, 0, 1 };
     b.high = .{ 1, 1, 1, 1 };
     for (std.enums.values(Preset)) |p| {
-        try std.testing.expectEqual(@as(f32, 0), bodyScore(&a, &a, p.weights()).?.distance);
-        const d = bodyScore(&a, &b, p.weights()).?.distance;
+        try std.testing.expectEqual(@as(f32, 0), bodyScore(&a, &a, weights(p)).?.distance);
+        const d = bodyScore(&a, &b, weights(p)).?.distance;
         try std.testing.expect(d > 0.5 and d <= 1.0);
     }
 }
@@ -131,7 +128,7 @@ test "pitch counts only when both sides are confident" {
     const far = bodyOf(5, 0.9, 10.0);
     var breathy = bodyOf(5, 0.5, 8.0);
     breathy.flatness = 0.2;
-    const w = Preset.melody.weights();
+    const w = weights(.melody);
     const s = bodyScore(&a, &octave, w).?;
     try std.testing.expectEqual(@as(f32, 1), s.costs.pitch.value); // an octave costs 1
     try std.testing.expectApproxEqAbs(@as(f32, 0.45), s.distance, 1e-6);
@@ -141,18 +138,18 @@ test "pitch counts only when both sides are confident" {
     try std.testing.expect(!u.costs.pitch.isValid());
     try std.testing.expectApproxEqAbs(0.15 * 0.5 * 0.4 / 0.55, u.distance, 1e-6);
     // Percussion ignores pitch entirely.
-    try std.testing.expectEqual(@as(f32, 0), bodyScore(&a, &octave, Preset.percussion.weights()).?.distance);
+    try std.testing.expectEqual(@as(f32, 0), bodyScore(&a, &octave, weights(.percussion)).?.distance);
 }
 
 test "silent windows are excluded and dynamics use shared hops" {
     const a = bodyOf(5, 0.2, null);
     var silent = a;
     silent.flags.active = false;
-    try std.testing.expect(bodyScore(&a, &silent, Preset.speech.weights()) == null);
+    try std.testing.expect(bodyScore(&a, &silent, weights(.speech)) == null);
     var short = a;
     short.hops = 1;
     short.rms = .{ 1, 0, 0, 0 };
-    const s = bodyScore(&a, &short, Preset.percussion.weights()).?;
+    const s = bodyScore(&a, &short, weights(.percussion)).?;
     try std.testing.expectEqual(@as(f32, 0), s.costs.dynamics.value);
 }
 
