@@ -1,4 +1,5 @@
-//! `--mode ideal`, replay only for now. Every 10 ms frame of the
+//! `--mode ideal` in replay. The per-frame decision is
+//! `audio.ideal.Matcher`, shared with live mode. Every 10 ms frame of the
 //! performance is answered by the source frame whose last 50 ms is
 //! closest to the performance's 50 ms ending at that frame's end. Waiting
 //! for the whole frame costs 10 ms of latency on top of the engine's
@@ -9,96 +10,34 @@
 
 const std = @import("std");
 const c = @import("contracts");
-const dsp = @import("dsp");
+const audio = @import("audio");
 const search = @import("search");
+const ideal = audio.ideal;
 const Sample = c.Sample;
 
-/// Frame length: 10 ms.
-pub const frame: Sample = 480;
-/// A jump must beat the continuation by this factor.
-pub const improvement: f32 = 0.9;
-/// Output delay of a frame after its start: the frame itself plus the
-/// engine's schedule offset.
-pub const delay: Sample = frame + c.types.schedule_offset;
-/// Output level for the performance at its recent peak, and the gain
-/// bounds (as the audio engine's level following).
-pub const level_ref: f32 = 0.25;
-pub const min_gain: f32 = 1.0 / 256.0;
-pub const max_gain: f32 = 8.0;
-
-const history: usize = dsp.body.history_max;
+pub const frame = ideal.frame;
+pub const delay = ideal.delay;
+const history = ideal.history;
 
 pub fn plan(gpa: std.mem.Allocator, loaded: *const c.engine.Loaded, input: []const f32) ![]c.RenderEvent {
     var col = try search.Collection.build(gpa, loaded.fragments, loaded.manifest.sources);
     defer col.deinit(gpa);
-    const index = col.get(.body);
+    var m: ideal.Matcher = .{ .col = &col, .loaded = loaded };
 
     const frames: usize = input.len / @as(usize, @intCast(frame));
-    // The input's recent peak, decaying with a 3 s time constant per frame.
-    const ref_decay: f32 = @exp(-@as(f32, @floatFromInt(frame)) / 144000.0);
-    var input_ref: f32 = 0;
-
     var events: std.ArrayList(c.RenderEvent) = .empty;
     errdefer events.deinit(gpa);
-    var playing: ?struct { source_id: c.SourceId, cursor: Sample } = null;
-    var out: [2 * search.max_k]c.Candidate = undefined;
+    var playing: ?ideal.Playing = null;
 
     for (1..frames) |fi| {
         const t: Sample = @intCast(fi * @as(usize, @intCast(frame)));
         const end: usize = @intCast(t + frame);
-        const vector = dsp.bodyQueryVector(input[end - @min(end, history) .. end]);
         const event_id: c.EventId = @intCast(events.items.len + 1);
         var in_peak: f32 = 0;
         for (input[@intCast(t)..end]) |x| in_peak = @max(in_peak, @abs(x));
-        input_ref = @max(input_ref * ref_decay, in_peak);
-        const v = vector orelse {
-            if (playing) |p| {
-                try events.append(gpa, ev(event_id, t, end, p.source_id, p.cursor, 0, .fade_out));
-                playing = null;
-            }
-            continue;
-        };
-        const q: c.Query = .{
-            .event_id = event_id,
-            .observation_end = @intCast(end),
-            .onset_sample = t,
-            .deadline = t,
-            .active_groups = .all,
-            .kind = .body,
-            .vector = v,
-        };
-        const res = col.searchQuery(&q, 1, .none, &out) catch continue;
-        if (res.len == 0) continue;
-        const best = out[0];
-        // The match describes the 50 ms before best.source_sample: play its
-        // last frame over this frame.
-        var target: struct { source_id: c.SourceId, cursor: Sample } = .{ .source_id = best.source_id, .cursor = best.source_sample - frame };
-        var transition: c.Transition = if (playing == null) .attack else .crossfade;
-        if (playing) |p| {
-            const stay_end = p.cursor + frame;
-            const stay: ?f32 = if (index.rowAt(p.source_id, stay_end)) |row|
-                search.scan.reportedDistance(.body, index.vectorOf(row).slice(), v.slice())
-            else
-                null;
-            const same = p.source_id == best.source_id and p.cursor == target.cursor;
-            if (same or (stay != null and !(best.retrieval_distance < improvement * stay.?))) {
-                target = .{ .source_id = p.source_id, .cursor = p.cursor };
-                transition = .@"continue";
-            }
-        }
-        if (target.cursor < 0) continue;
-        const src = loaded.manifest.source(target.source_id) orelse continue;
-        if (target.cursor + 2 * frame > src.len()) continue;
-
-        // Gain: the input level relative to its recent peak, at half
-        // strength in dB, over the source frame's own peak.
-        var src_peak: f32 = 1e-4;
-        const s0: usize = @intCast(src.pcm_start + target.cursor);
-        for (loaded.pcm[s0..][0..@intCast(frame)]) |x| src_peak = @max(src_peak, @abs(@as(f32, @floatFromInt(x)) / 32768.0));
-        const gain = std.math.clamp(level_ref * @sqrt(in_peak / @max(input_ref, 0.02)) / src_peak, min_gain, max_gain);
-
-        try events.append(gpa, ev(event_id, t, end, target.source_id, target.cursor, gain, transition));
-        playing = .{ .source_id = target.source_id, .cursor = target.cursor + frame };
+        const ch = m.step(event_id, t, input[end - @min(end, history) .. end], in_peak, playing) orelse continue;
+        try events.append(gpa, ev(event_id, t, end, ch.source_id, ch.cursor, ch.gain, ch.transition));
+        playing = if (ch.transition == .fade_out) null else .{ .source_id = ch.source_id, .cursor = ch.cursor + frame };
     }
     return events.toOwnedSlice(gpa);
 }

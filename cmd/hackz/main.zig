@@ -31,7 +31,7 @@ const usage =
     \\           --truth <truth.jsonl>     body recovery vs a stitched performance
     \\           --continuity <0..1> --preset percussion|speech|melody
     \\           --mode scramble|units|ideal  how sound is picked (default
-    \\                                     scramble; ideal looks ahead, replay only)
+    \\                                     scramble)
     \\           --proxies <collection>    borrow proxy frames (matched by source hash)
     \\           --barcode                 frames carry fixture barcodes: check identity
     \\  check  [--out <dir>] [--lanes <lanes.json>] [--inject ...] [--bless]
@@ -230,6 +230,11 @@ fn run(cmd: Command, args: *Args, init: std.process.Init, out: *std.Io.Writer) !
                     };
                 } else if (std.mem.eql(u8, f, "--no-video")) {
                     opts.video = false;
+                } else if (std.mem.eql(u8, f, "--feedback-guard")) {
+                    const v = try args.value();
+                    if (std.mem.eql(u8, v, "off")) {
+                        opts.feedback_guard_off = true;
+                    } else opts.feedback_guard_db = std.fmt.parseFloat(f32, v) catch return error.Usage;
                 } else if (std.mem.eql(u8, f, "--no-record")) {
                     opts.record = false;
                 } else if (std.mem.eql(u8, f, "--status-every")) {
@@ -243,10 +248,7 @@ fn run(cmd: Command, args: *Args, init: std.process.Init, out: *std.Io.Writer) !
                 } else if (std.mem.eql(u8, f, "--preset")) {
                     opts.settings.preset = std.meta.stringToEnum(contracts.engine.Preset, try args.value()) orelse return error.Usage;
                 } else if (std.mem.eql(u8, f, "--mode")) {
-                    // Ideal mode looks ahead, so live has scramble and units only.
-                    const m = std.meta.stringToEnum(contracts.engine.Mode, try args.value()) orelse return error.Usage;
-                    if (m == .ideal) return error.Usage;
-                    opts.settings.mode = m;
+                    opts.settings.mode = std.meta.stringToEnum(contracts.engine.Mode, try args.value()) orelse return error.Usage;
                 } else return error.Usage;
             }
             if (!opts.list_devices and opts.collection_dir.len == 0) return error.Usage;

@@ -21,6 +21,7 @@ const wav = @import("wav.zig");
 const replay = @import("replay.zig");
 const ca = audio.coreaudio;
 const live = audio.live;
+const search = @import("search");
 const Sample = c.Sample;
 const Status = c.run_report.Status;
 
@@ -47,6 +48,10 @@ pub const Options = struct {
     video: bool = true,
     record: bool = true,
     list_devices: bool = false,
+    /// Speaker echo guard, dB of the output peak below which mic blocks
+    /// are ignored. Null: on at -12 dB for built-in speakers, else off.
+    feedback_guard_db: ?f32 = null,
+    feedback_guard_off: bool = false,
     seed: u64 = 0x5C4A_4B1E_0000_0006,
     settings: c.engine.Settings = .{},
     /// Print a status line every this many seconds (0: never).
@@ -68,7 +73,10 @@ pub const usage =
     \\           --no-video --no-record    no window; no in.wav/out.wav
     \\           --device fake             wall-clock fake device (CI, no audio hardware)
     \\           --gate <lin> --gain <lin> --continuity <0..1>
-    \\           --mode scramble|units     how sound is picked (default scramble)
+    \\           --mode scramble|units|ideal  how sound is picked (default scramble;
+    \\                                     ideal plays each 10 ms of input 10 ms later)
+    \\           --feedback-guard <dB>|off ignore mic blocks quieter than the output peak
+    \\                                     minus dB (default -12 on built-in speakers)
     \\           --out <run-dir>           default runs/live-<unix time>
     \\
 ;
@@ -115,6 +123,12 @@ pub fn listDevices(gpa: std.mem.Allocator, out: *std.Io.Writer) !u8 {
     try out.writeAll("\nPick with --input / --output by id, uid or part of the name. Wired headphones and a\n" ++
         "built-in or USB mic work; Bluetooth headphones add 100+ ms and fail the latency target.\n");
     return 0;
+}
+
+fn containsIgnoreCase(hay: []const u8, needle: []const u8) bool {
+    if (needle.len > hay.len) return false;
+    for (0..hay.len - needle.len + 1) |i| if (std.ascii.eqlIgnoreCase(hay[i..][0..needle.len], needle)) return true;
+    return false;
 }
 
 fn caFail(out: *std.Io.Writer, what: []const u8, err: anyerror) !u8 {
@@ -419,6 +433,25 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, opts: Options, out: *std.Io.Write
         rt.input = .{ .stress = .init(loaded.pcm, starts.items, room.items, opts.seed) };
     }
 
+    // Mode.ideal: frames go to the ideal matcher, not the engine's core.
+    var ideal_col: ?search.Collection = null;
+    defer if (ideal_col) |*col| col.deinit(gpa);
+    var ideal_live: ?*audio.ideal.Live = null;
+    if (opts.settings.mode == .ideal) {
+        const has_body = for (loaded.fragments) |f| {
+            if (f.kind == .body and f.features_ref >= 0) break true;
+        } else false;
+        if (!has_body) {
+            try out.writeAll("--mode ideal needs a collection indexed with descriptors (hackz index without --no-describe)\n");
+            return 64;
+        }
+        ideal_col = try search.Collection.build(gpa, loaded.fragments, loaded.manifest.sources);
+        const l = try a.create(audio.ideal.Live);
+        l.* = .{ .matcher = .{ .col = &ideal_col.?, .loaded = loaded }, .output_gain = opts.settings.output_gain };
+        ideal_live = l;
+        rt.ideal = l;
+    }
+
     // Worker.
     const worker_records = try a.create(live.RecordRing);
     worker_records.* = .{};
@@ -429,6 +462,7 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, opts: Options, out: *std.Io.Write
         .index = if (engine.indexed) |ix| ix.attack_index else null,
         .body = engine.opts.body,
         .records = worker_records,
+        .ideal = ideal_live,
         .io = io,
         .callbacks_seen = &rt.callbacks_seen,
     };
@@ -467,6 +501,12 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, opts: Options, out: *std.Io.Write
             };
             const s = ca.Session.open(gpa, rt, .{ .input = in_dev, .output = out_dev, .input_channel = opts.input_channel, .buffer_frames = opts.buffer }) catch |err| return caFail(out, "opening the devices", err);
             device = .{ .coreaudio = s };
+            const speakers = out_dev.transport == ca.fourcc("bltn") and containsIgnoreCase(out_dev.name(), "speaker");
+            if (!opts.feedback_guard_off and rt.input == .device) {
+                if (opts.feedback_guard_db) |db| {
+                    rt.feedback_guard = std.math.pow(f32, 10, db / 20);
+                } else if (speakers) rt.feedback_guard = std.math.pow(f32, 10, -12.0 / 20.0);
+            }
         },
         .auto => unreachable,
     }
@@ -619,6 +659,7 @@ fn printHeader(out: *std.Io.Writer, opts: Options, kind: DeviceKind, device: Dev
             try out.print("input:  {s} [{d}] ch {d}, {s}, {d:.0} Hz, buffer {d}, latency {d} + stream {d} + safety {d} frames\n", .{ s.input.device.name(), s.input.device.id, opts.input_channel, s.input.device.transportName(), s.input.rate, s.input.buffer_frames, s.input.latency, s.input.stream_latency, s.input.safety });
             try out.print("output: {s} [{d}] {d} ch, {s}, {d:.0} Hz, buffer {d}, latency {d} + stream {d} + safety {d} frames\n", .{ s.output.device.name(), s.output.device.id, s.output.channels, s.output.device.transportName(), s.output.rate, s.output.buffer_frames, s.output.latency, s.output.stream_latency, s.output.safety });
             try out.print("mode:   {s}; estimated attack latency {d:.1} ms (analog in to analog out)\n", .{ if (s.duplex) "duplex (one device)" else "two devices (input ring)", s.roundTripFrames(@intCast(c.schedule_offset)) / 48.0 });
+            if (s.rt.feedback_guard) |k| try out.print("feedback guard: on at {d:.0} dB (mic quieter than the speakers' echo is ignored; --feedback-guard off disables)\n", .{dbfs(k)});
             if (s.output.device.isBluetooth() or s.input.device.isBluetooth()) try out.writeAll("WARNING: a Bluetooth device is in the path; expect 100+ ms. Use wired headphones.\n");
         },
     }
@@ -627,7 +668,7 @@ fn printHeader(out: *std.Io.Writer, opts: Options, kind: DeviceKind, device: Dev
         .@"rapid-cuts" => "stress rapid-cuts (generated hits, mic ignored)",
         .none => "microphone",
     };
-    try out.print("input source: {s}\n", .{src});
+    try out.print("input source: {s}\nmode: {s}{s}\n", .{ src, @tagName(opts.settings.mode), if (opts.settings.mode == .ideal) " (each 10 ms of input plays 10 ms + 8 ms later)" else "" });
     if (vid.window != null) {
         try out.print("video: window {d}x{d} (Esc or close it to stop)\n", .{ vid.dims.width, vid.dims.height });
     } else if (vid.hasVideo()) {
@@ -921,7 +962,10 @@ fn report(a: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, dir_path: []const u
         // On the fake device the scheduler is whatever machine runs it
         // (often a shared CI runner): report, never fail.
         const worker_status: Status = if (attacks + core.fallbacks == 0) .unverified else if (worker_ok) .pass else if (real) .fail else .unverified;
-        try add(a, &checks, "worker_on_time", worker_status, "{d} onsets: {d} attacks played the worker's choice, {d} fell back to a resident at the deadline; body jobs {d}: {d} cuts, {d} continues, {d} late, {d} stale", .{
+        if (rt.ideal) |l| {
+            const bad = l.late + l.jobs_dropped;
+            try add(a, &checks, "worker_on_time", if (l.frames == 0) .unverified else if (bad == 0) .pass else if (real) .fail else .unverified, "mode ideal: {d} frames of 10 ms, {d} events played, {d} decisions late (dropped, audio continued), {d} jobs dropped", .{ l.frames, l.events, l.late, l.jobs_dropped });
+        } else try add(a, &checks, "worker_on_time", worker_status, "{d} onsets: {d} attacks played the worker's choice, {d} fell back to a resident at the deadline; body jobs {d}: {d} cuts, {d} continues, {d} late, {d} stale", .{
             core.onsets, core.attacks_on_time, core.fallbacks, core.body_jobs, core.body_cuts, core.body_continues, core.late_bodies, core.stale_bodies,
         });
     }
@@ -941,6 +985,8 @@ fn report(a: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, dir_path: []const u
     } else {
         try add(a, &checks, "input_signal", .unverified, "input replaced by {s}; peak {d:.1} dBFS, {d} onsets", .{ if (mic) "silence (fake device)" else raw.input_source, raw.input_peak_dbfs, core.onsets });
     }
+
+    if (rt.feedback_guard) |k| try add(a, &checks, "feedback_guard", .unverified, "on at {d:.0} dB: {d} of {d} mic blocks were quieter than the output's echo level and were ignored", .{ dbfs(k), rt.guarded_blocks, raw.callbacks });
 
     // Video.
     const vid = x.vid;
@@ -1009,7 +1055,7 @@ fn report(a: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, dir_path: []const u
     // summary.txt: the same table hackz report prints, plus the raw numbers.
     var sw: std.Io.Writer.Allocating = .init(a);
     const s = &sw.writer;
-    try s.print("hackz live  commit {s}  {s} {s}  ran {d:.1} s ({s})\n", .{ build_options.commit, rep.machine.os, rep.machine.cpu, x.ran_s, x.stopped_by });
+    try s.print("hackz live  commit {s}  {s} {s}  ran {d:.1} s ({s})  mode {s}\n", .{ build_options.commit, rep.machine.os, rep.machine.cpu, x.ran_s, x.stopped_by, @tagName(x.opts.settings.mode) });
     for (rep.checks) |ch| {
         const mark = switch (ch.status) {
             .pass => "PASS ",

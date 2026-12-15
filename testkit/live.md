@@ -33,6 +33,8 @@ git pull && zig build -Doptimize=ReleaseFast
 
 Send back `summary.txt` and `live.json` from the run directory.
 
+`--mode scramble|units|ideal` works live as in replay. Ideal adds 10 ms (it waits for each 10 ms frame) and needs a collection indexed with descriptors. On the built-in speakers a feedback guard is on by default: mic blocks quieter than the output peak minus 12 dB are treated as the speakers' echo and ignored (`--feedback-guard <dB>` to tune, `off` to disable).
+
 ## Callback deadline
 
 ```sh
