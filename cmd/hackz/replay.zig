@@ -45,6 +45,10 @@ pub const Options = struct {
     expected: ?[]const u8 = null,
     /// JSON {"trace_sha256","output_sha256"} to compare against.
     golden: ?[]const u8 = null,
+    /// Borrow proxy frames from another collection whose sources have the
+    /// same hashes (e.g. an audio-only index of fixtures-long plus the
+    /// fixture's reference proxies).
+    proxies: ?[]const u8 = null,
     /// Excerpt table (fixtures/long truth.jsonl): enables body recovery.
     truth: ?[]const u8 = null,
     /// Write `golden` from this run instead of comparing.
@@ -275,10 +279,17 @@ pub fn replay(gpa: std.mem.Allocator, io: std.Io, opts: Options) !Outcome {
         d.deleteFile(io, "frames.pack") catch {};
     }
     const loaded_or = collection_dir.load(a, io, opts.collection_dir);
-    const loaded = loaded_or catch |err| {
+    var loaded = loaded_or catch |err| {
         try add(a, &checks, "collection", .fail, "cannot load {s}: {s}", .{ opts.collection_dir, @errorName(err) });
         return finish(a, io, out, opts, &checks, &pcts, misses, &inputs, &evidence);
     };
+    if (opts.proxies) |donor_dir| {
+        const n = borrowProxies(a, io, &loaded, donor_dir) catch |err| {
+            try add(a, &checks, "collection", .fail, "cannot borrow proxies from {s}: {s}", .{ donor_dir, @errorName(err) });
+            return finish(a, io, out, opts, &checks, &pcts, misses, &inputs, &evidence);
+        };
+        try inputs.append(a, .{ .path = donor_dir, .hash = try std.fmt.allocPrint(a, "proxies for {d} sources", .{n}) });
+    }
     try add(a, &checks, "collection", .pass, "{d} sources, {d} samples, {d} fragments", .{ loaded.manifest.sources.len, loaded.pcm.len, loaded.fragments.len });
     {
         var d = try cwd.openDir(io, opts.collection_dir, .{});
@@ -313,6 +324,31 @@ pub fn replay(gpa: std.mem.Allocator, io: std.Io, opts: Options) !Outcome {
         },
     }
     return finish(a, io, out, opts, &checks, &pcts, misses, &inputs, &evidence);
+}
+
+fn borrowProxies(a: std.mem.Allocator, io: std.Io, loaded: *c.engine.Loaded, donor_dir: []const u8) !usize {
+    const donor = try collection_dir.load(a, io, donor_dir);
+    const sources = try a.dupe(c.Source, loaded.manifest.sources);
+    var n: usize = 0;
+    for (sources) |*s| {
+        for (donor.manifest.sources) |d| {
+            if (!std.mem.eql(u8, s.hash, d.hash)) continue;
+            s.time_base = d.time_base;
+            s.audio_pts_origin = d.audio_pts_origin;
+            s.video_pts_origin = d.video_pts_origin;
+            s.frames = d.frames;
+            s.proxy_codec = d.proxy_codec;
+            s.proxy_width = d.proxy_width;
+            s.proxy_height = d.proxy_height;
+            n += 1;
+            break;
+        }
+    }
+    if (n == 0) return error.NoMatchingSources;
+    loaded.manifest.sources = sources;
+    loaded.frames = donor.frames;
+    try loaded.validateFrames();
+    return n;
 }
 
 fn corruptCollection(a: std.mem.Allocator, io: std.Io, dir_path: []const u8) !void {
