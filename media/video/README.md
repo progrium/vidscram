@@ -13,7 +13,7 @@
 
 ## Import
 
-Each media file in the directory (sorted by name) becomes one source. FFmpeg runs three times per file:
+Each media file in the directory (sorted by name, `.wav` and common video containers) becomes one source. A file with no video stream gets an empty frame table. FFmpeg runs three times per file:
 
 1. `ffprobe` reads each stream's time base and start PTS.
 2. The first audio stream is decoded to mono 48 kHz s16le and appended to `audio.pcm`. Its first sample is `source_sample` 0, and `audio_pts_origin` is the audio stream's start PTS rescaled to the video time base.

@@ -35,7 +35,7 @@ pub const Options = struct {
     video: bool = true,
 };
 
-pub const media_extensions = [_][]const u8{ ".mkv", ".mp4", ".mov", ".m4v", ".webm", ".avi", ".mpg", ".mpeg", ".ts", ".mts", ".flv", ".wmv", ".ogv" };
+pub const media_extensions = [_][]const u8{ ".wav", ".mkv", ".mp4", ".mov", ".m4v", ".webm", ".avi", ".mpg", ".mpeg", ".ts", ".mts", ".flv", ".wmv", ".ogv" };
 
 pub fn isMedia(name: []const u8) bool {
     if (name.len == 0 or name[0] == '.') return false;
