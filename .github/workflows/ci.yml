@@ -1,0 +1,31 @@
+name: ci
+
+on:
+  push:
+    branches: [main, integration]
+  pull_request:
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: Install pinned Zig
+        run: echo "$(ci/install-zig.sh "$RUNNER_TEMP/zig")" >> "$GITHUB_PATH"
+      - run: zig version
+      - name: Format
+        run: zig fmt --check build.zig build.zig.zon contracts fixtures cmd engine eval bench tools media
+      - name: Build
+        run: zig build --summary all
+      - name: Test
+        run: zig build test --summary all
+      - name: Generate fixtures
+        run: zig build fixtures --summary all
+      - name: Check fixture containers
+        run: ci/check-fixture-containers.sh
+      - name: Headless build for macOS (no Apple frameworks)
+        run: zig build -Dtarget=aarch64-macos --summary all
+      - name: Release build and bench
+        run: zig build bench -Doptimize=ReleaseFast
