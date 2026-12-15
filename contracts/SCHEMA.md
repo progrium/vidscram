@@ -45,6 +45,10 @@ Encodings that differ from plain JSON:
 
 `fragment_id = first 8 bytes (LE) of SHA-256("hackz.fragment.v1" ‖ source_hash ‖ source_sample i64 LE ‖ feature_version u32 LE ‖ kind u8)` — `FragmentId.derive`. Attack fragments point at the backtracked rising edge. Body fragments point at the **end** of their observation window and play forward from it.
 
+### `perception.bin`
+
+Per-position perceptual features for exact reranking (spec §4). The file is a packed array of `engine/dsp/body.zig` `Features` records: `extern struct`, 152 bytes each, little-endian, no header. `Fragment.features_ref` is the **record index** into this array (byte offset = `features_ref × 152`), or −1 when a fragment has none. The layout belongs to perception (lane B) and is versioned by `feature_version`. A size or field change bumps it, and collections built under another feature version are rejected.
+
 ### `query`
 
 ```json

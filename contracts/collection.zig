@@ -128,7 +128,8 @@ pub const Fragment = extern struct {
     /// Playback start for attacks (the backtracked rising edge); end of
     /// the observation window for bodies (spec §6: play forward from it).
     source_sample: t.Sample,
-    /// Offset into perception.bin, or -1 when absent.
+    /// Record index into perception.bin (dsp.body.Features, 152 bytes
+    /// each), or -1 when absent.
     features_ref: i64 = -1,
     vector: t.Vector,
     _pad2: [4]u8 = @splat(0),
