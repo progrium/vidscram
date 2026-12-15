@@ -167,6 +167,9 @@ fn barcode(frame: []const u8, width: usize) u16 {
 }
 
 fn videoCheck(a: std.mem.Allocator, checks: *Checks, loaded: *const c.engine.Loaded, rec: *const c.causality.Recorder) !void {
+    var any_frames = false;
+    for (loaded.manifest.sources) |s| any_frames = any_frames or s.frames.len > 0;
+    if (!any_frames) return add(a, checks, "video_cursor", .unverified, "collection has no video", .{});
     if (loaded.frames.len == 0) return add(a, checks, "video_cursor", .fail, "missing proxy: frames.pack not found", .{});
     loaded.validateFrames() catch |err| return add(a, checks, "video_cursor", .fail, "proxy table invalid: {s}", .{@errorName(err)});
     const fixture_frame = 160 * 90 * 3;
@@ -180,6 +183,7 @@ fn videoCheck(a: std.mem.Allocator, checks: *Checks, loaded: *const c.engine.Loa
         if (e.transition == .dropped) continue;
         const s = loaded.manifest.source(e.source_id) orelse
             return add(a, checks, "video_cursor", .fail, "event {d}: unknown source {d}", .{ e.event_id, e.source_id });
+        if (s.frames.len == 0) continue; // audio-only source
         const idx = s.frameAt(e.source_cursor) orelse continue; // before first frame: black is correct
         const f = s.frames[idx];
         played += 1;
