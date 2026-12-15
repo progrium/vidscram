@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "commit": "63159db",
+  "commit": "2cf7509",
   "machine": {
     "os": "linux",
     "arch": "x86_64",
@@ -16,34 +16,34 @@
       "clock": "simulated",
       "count": 998,
       "p50": 0,
-      "p95": 79,
-      "p99": 119,
-      "max": 232
+      "p95": 61,
+      "p99": 109,
+      "max": 218
     },
     {
       "name": "attack_slack_soak",
       "clock": "simulated",
-      "count": 784,
+      "count": 782,
       "p50": 165,
       "p95": 211,
-      "p99": 215,
+      "p99": 216,
       "max": 216
     },
     {
       "name": "callback_ns_idle",
       "clock": "wall",
       "count": 22839,
-      "p50": 1100,
-      "p95": 6852,
-      "p99": 16727,
-      "max": 101771
+      "p50": 836,
+      "p95": 6654,
+      "p99": 15934,
+      "max": 1326390
     },
     {
       "name": "attack_slack_wall_idle",
       "clock": "simulated",
       "count": 120,
-      "p50": 184,
-      "p95": 214,
+      "p50": 186,
+      "p95": 213,
       "p99": 216,
       "max": 216
     },
@@ -51,17 +51,17 @@
       "name": "callback_ns_loaded",
       "clock": "wall",
       "count": 22839,
-      "p50": 960,
-      "p95": 5632,
-      "p99": 13634,
-      "max": 204378
+      "p50": 853,
+      "p95": 6308,
+      "p99": 14303,
+      "max": 381558
     },
     {
       "name": "attack_slack_wall_loaded",
       "clock": "simulated",
-      "count": 111,
-      "p50": 104,
-      "p95": 210,
+      "count": 109,
+      "p50": 130,
+      "p95": 209,
       "p99": 216,
       "max": 216
     }
