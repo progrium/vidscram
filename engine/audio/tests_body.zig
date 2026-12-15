@@ -121,34 +121,41 @@ test "gate: the voice stops when the input does, 20 ms release" {
     try std.testing.expectEqual(@as(u64, 1), run.engine.core.stats.gate_closes);
 }
 
-test "envelope following: a hit at half level plays at about half gain, bounded" {
+test "level following: the mic gain does not matter, a softer hit plays softer" {
     const rig = try a1.Rig.create(gpa);
     defer rig.destroy(gpa);
     const b = bank(rig);
-    const input = try a1.makeInput(gpa, &b, &.{.{ .sound = kick, .onset = 2000, .level = 0.5 }}, 64 * 200, 3);
+    // A kick, then the same kick 12 dB softer 200 ms later.
+    const input = try a1.makeInput(gpa, &b, &.{
+        .{ .sound = kick, .onset = 2000, .level = 0.5 },
+        .{ .sound = kick, .onset = 11600, .level = 0.125 },
+    }, 64 * 400, 3);
     defer gpa.free(input);
-    var run = try perform(rig, gated(), input);
-    defer run.deinit();
-    const attack = run.first(.attack).?;
-    try std.testing.expectApproxEqAbs(@as(f32, 0.5), attack.gain, 0.02);
-    var lo: f32 = 10;
-    var hi: f32 = 0;
-    for (100..3000) |i| {
-        const src = b.sample(kick, @intCast(i));
-        if (@abs(src) < 0.05) continue;
-        const g = run.output[@as(usize, @intCast(attack.actual_sample)) + i] / src;
-        lo = @min(lo, g);
-        hi = @max(hi, g);
-    }
-    try std.testing.expect(lo > 0.4 and hi < 0.6);
+    var loud = try perform(rig, gated(), input);
+    defer loud.deinit();
 
-    // A whisper-quiet input cannot push the gain below -12 dB.
-    for (input) |*s| s.* *= 0.2;
-    var opts = gated();
-    opts.core.trigger.gate_threshold = 0.002;
-    var quiet = try perform(rig, opts, input);
+    // The same performance with the mic turned down 10 dB.
+    for (input) |*s| s.* *= 0.3;
+    var quiet = try perform(rig, gated(), input);
     defer quiet.deinit();
-    try std.testing.expectEqual(@as(f32, 0.25), quiet.first(.attack).?.gain);
+
+    var gains: [2][2]f32 = undefined;
+    for ([_]*const Run{ &loud, &quiet }, 0..) |run, k| {
+        var n: usize = 0;
+        for (run.events) |e| if (e.transition == .attack) {
+            gains[k][n] = e.gain;
+            n += 1;
+        };
+        try std.testing.expectEqual(@as(usize, 2), n);
+    }
+    // The input is measured against its own recent peak.
+    for (gains[0], gains[1]) |g, q| try std.testing.expectApproxEqRel(g, q, 0.01);
+    // Followed at half strength: 12 dB softer plays about 6 dB softer
+    // (the reference has decayed by 7% over the 200 ms).
+    try std.testing.expectApproxEqAbs(@as(f32, 0.517), gains[0][1] / gains[0][0], 0.03);
+    // Bounded.
+    const r: audio.core.Render = .{};
+    for (gains[0]) |g| try std.testing.expect(g >= r.min_gain and g <= r.max_gain);
 }
 
 test "body decisions: continue events land on their due samples with the right cursor" {

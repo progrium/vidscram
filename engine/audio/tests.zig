@@ -77,8 +77,10 @@ test "fixture performance: four hits, each on its due sample with the right soun
             };
             try std.testing.expectEqual(want[0], e.source_id);
             try std.testing.expectEqual(want[1], e.source_cursor);
-            // Level following: the hit's level relative to the source's.
-            if (hit.sound != .pluck) try std.testing.expectApproxEqAbs(@as(f32, @floatCast(hit.level)), e.gain, 0.05);
+            // Level following is relative to the input's own recent peak
+            // (tests_body.zig); here only its bounds.
+            const render: audio.core.Render = .{};
+            try std.testing.expect(e.gain >= render.min_gain and e.gain <= render.max_gain);
         },
     };
     try std.testing.expectEqual(@as(usize, 4), n);

@@ -124,9 +124,14 @@ pub const Render = struct {
     release_len: Sample = 24,
     /// Fade at the end of a resident's playable region, 2 ms.
     end_fade: Sample = 96,
-    /// Bounded gain compensation, ±12 dB.
-    min_gain: f32 = 0.25,
-    max_gain: f32 = 4.0,
+    /// Bounds of the level-following gain: -48 dB to +18 dB. A mic sits
+    /// 20 to 30 dB under a mastered source, so tighter bounds pin the gain
+    /// to one end and the output stops following the performer's level.
+    min_gain: f32 = 1.0 / 256.0,
+    max_gain: f32 = 8.0,
+    /// Output peak level for input at its own recent peak. The gain maps
+    /// the input envelope, relative to `Core.input_ref`, onto this level.
+    level_ref: f32 = 0.25,
     output_gain: f32 = 1.0,
     /// Crossfade on a body cut, 2 ms.
     crossfade_len: Sample = 96,
@@ -138,6 +143,8 @@ pub const Render = struct {
     gate_release: Sample = 960,
     /// Per-sample smoothing of the envelope-following gain (5 ms).
     follow_coef: f32 = 1.0 / 240.0,
+    /// The same when the gain falls (1 ms).
+    follow_down_coef: f32 = 1.0 / 48.0,
     /// Per-sample decay of the played source's envelope, exp(-1/480).
     source_env_decay: f32 = 0.99791884,
 
@@ -164,10 +171,21 @@ pub const Render = struct {
         return @as(f32, @floatFromInt(len - 1 - since)) / @as(f32, @floatFromInt(len));
     }
 
-    /// Level-following gain for one hit: input prefix peak over the
-    /// resident's prefix peak, bounded.
-    pub fn hitGain(r: Render, input_peak: f32, resident_peak: f32) f32 {
-        return @max(r.min_gain, @min(r.max_gain, input_peak / resident_peak));
+    /// Level-following gain. The input level is normalized by the input's
+    /// recent peak `input_ref`, so the mic gain does not matter, and then
+    /// followed at half strength in dB around `level_ref`, over the
+    /// source's own level, bounded.
+    pub fn followGain(r: Render, input_level: f32, input_ref: f32, source_level: f32) f32 {
+        // Square root: the output moves by half the input's change in dB.
+        // Loudness stays a light cue; the match itself ignores it.
+        const rel = @sqrt(@min(1.0, input_level / input_ref));
+        return @max(r.min_gain, @min(r.max_gain, r.level_ref * rel / @max(source_level, 1e-4)));
+    }
+
+    /// Level-following gain for one hit, from the input prefix peak and
+    /// the resident's prefix peak.
+    pub fn hitGain(r: Render, input_peak: f32, input_ref: f32, resident_peak: f32) f32 {
+        return r.followGain(input_peak, input_ref, resident_peak);
     }
 
     pub fn voiceSample(pcm: f32, gain: f32, env: f32) f32 {
@@ -201,6 +219,13 @@ pub const Config = struct {
     /// Per-sample decay of the input envelope the gain follows; the same
     /// follower as `Render.source_env_decay` so the two are comparable.
     follow_env_decay: f32 = 0.99791884,
+    /// Per-sample decay of the input's reference peak, exp(-1/144000):
+    /// a 3 s time constant, so a phrase's loud and soft parts keep their
+    /// difference while the mic's overall level is normalized away.
+    input_ref_decay: f32 = 0.99999306,
+    /// The reference never falls below this, so near-silence is not
+    /// raised to full level.
+    input_ref_min: f32 = 0.02,
 };
 
 pub const Stats = struct {
@@ -331,9 +356,16 @@ pub const Core = struct {
     hop_next: ?Sample = null,
     /// Input envelope at the end of each recent block, most recent last.
     follow_env: f32 = 0,
+    /// Slowly decaying peak of the input: the level the input's envelope
+    /// is measured against.
+    input_ref: f32 = 0,
     input_peaks: [input_delay_blocks + 1]f32 = @splat(0),
     panic_requested: std.atomic.Value(bool) = .init(false),
     stats: Stats = .{},
+
+    fn inputRef(self: *const Core) f32 {
+        return @max(self.input_ref, self.cfg.input_ref_min);
+    }
 
     pub fn init(cfg: Config) Core {
         return .{ .cfg = cfg, .trig = .{ .cfg = cfg.trigger } };
@@ -357,6 +389,7 @@ pub const Core = struct {
             self.hop_next = null;
             self.input_peaks = @splat(0);
             self.follow_env = 0;
+            self.input_ref = 0;
         }
         if (self.panic_requested.swap(false, .acq_rel)) {
             self.clearPending(block_start, rec, .panic);
@@ -483,8 +516,11 @@ pub const Core = struct {
                 if (follow) {
                     v.source_env = @max(@abs(pcm), v.source_env * r.source_env_decay);
                     if (v.released == null) {
-                        const target = @max(r.min_gain, @min(r.max_gain, input_level / @max(v.source_env, 1e-4)));
-                        v.gain += r.follow_coef * (target - v.gain);
+                        const target = r.followGain(input_level, self.inputRef(), v.source_env);
+                        // Down in about 1 ms, so a loud source transient after
+                        // a quiet stretch does not clip; up in about 5 ms.
+                        const coef = if (target < v.gain) r.follow_down_coef else r.follow_coef;
+                        v.gain += coef * (target - v.gain);
                     }
                 }
                 mixed += Render.voiceSample(pcm, v.gain, env);
@@ -684,7 +720,7 @@ pub const Core = struct {
                 .peak = f.peak,
             };
         };
-        const gain = self.cfg.render.hitGain(p.input_peak, start.peak);
+        const gain = self.cfg.render.hitGain(p.input_peak, self.inputRef(), start.peak);
 
         // The sounding voice moves to a fading slot.
         self.retire(self.cfg.render.release_len);
@@ -746,7 +782,10 @@ pub const Core = struct {
 
         const edge_level = @max(2 * self.trig.floor, self.cfg.backtrack_gate * self.cfg.trigger.gate_threshold);
         // Input envelope per block for envelope following.
-        for (input) |x| self.follow_env = @max(@abs(x), self.follow_env * self.cfg.follow_env_decay);
+        for (input) |x| {
+            self.follow_env = @max(@abs(x), self.follow_env * self.cfg.follow_env_decay);
+            self.input_ref = @max(@abs(x), self.input_ref * self.cfg.input_ref_decay);
+        }
         std.mem.copyForwards(f32, self.input_peaks[0 .. self.input_peaks.len - 1], self.input_peaks[1..]);
         self.input_peaks[self.input_peaks.len - 1] = self.follow_env;
         const close_level = self.cfg.gate_close_ratio * self.trig.threshold();
