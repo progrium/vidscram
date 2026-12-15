@@ -92,6 +92,8 @@ pub const Engine = struct {
 
     const Indexed = struct {
         collection: search.Collection,
+        /// Set when the attack fragments carry real descriptors too.
+        attack_index: ?*const search.Collection = null,
         selector: select.SearchSelector,
     };
 
@@ -108,10 +110,12 @@ pub const Engine = struct {
         decision: core.BodyDecision = undefined,
     };
 
-    /// Replay and live entry point. When the collection's body fragments
-    /// carry real descriptors (a `features_ref`, as the importer writes
-    /// them), body re-selection runs over lane C's exact search with lane
-    /// B's `dsp.bodyQueryVector`. Hand-made vector tables without features,
+    /// Replay and live entry point. When the collection's fragments carry
+    /// real descriptors (a `features_ref`, as the importer writes them),
+    /// each onset searches the attack index and body re-selection runs
+    /// over lane C's exact search with lane B's `dsp.bodyQueryVector`.
+    /// The three resident attacks remain the fallback for a missed
+    /// attack deadline. Hand-made vector tables without features,
     /// like the tiny fixture's, leave it off: a selection then holds until
     /// the gate closes or its source ends.
     pub fn init(gpa: std.mem.Allocator, ctx: *const contracts.engine.Context) !Engine {
@@ -128,6 +132,9 @@ pub const Engine = struct {
                 .active = ctx.settings.active_groups,
                 .continuity = ctx.settings.continuity,
             };
+            ix.attack_index = for (ctx.collection.fragments) |a| {
+                if (a.kind == .attack and a.features_ref >= 0) break &ix.collection;
+            } else null;
             opts.body = ix.selector.selector();
             indexed = ix;
             break;
@@ -178,7 +185,7 @@ pub const Engine = struct {
 
         // The simulated worker: solve now, deliver later.
         while (self.core.jobs.pop()) |job| {
-            var solved = matcher.solve(&self.bank, &job, self.active);
+            var solved = matcher.solve(&self.bank, if (self.indexed) |ix| ix.attack_index else null, &job, self.active);
             if (self.opts.forced_resident) |index| if (index < self.bank.count) {
                 solved.candidate = matcher.candidateFor(&self.bank, job.event_id, index, solved.candidate.?.retrieval_distance);
                 solved.decision = matcher.decisionFor(&job, index);

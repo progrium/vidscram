@@ -23,6 +23,8 @@ pub const Worker = struct {
     core: *Core,
     bank: *const Bank,
     active: contracts.GroupMask = .all,
+    /// Search the attack index instead of the residents when set.
+    index: ?*const @import("search").Collection = null,
     /// Test hook: answer with this resident instead of the nearest.
     forced_resident: ?u8 = null,
     /// Test hook: hold every result until this many callbacks have run
@@ -50,7 +52,7 @@ pub const Worker = struct {
                 continue;
             };
             const issued = self.callbacks_seen.load(.acquire);
-            var solved = matcher.solve(self.bank, &job, self.active);
+            var solved = matcher.solve(self.bank, self.index, &job, self.active);
             if (self.forced_resident) |index| solved.decision = matcher.decisionFor(&job, index);
             while (self.callbacks_seen.load(.acquire) < issued + self.min_callbacks and !self.stop.load(.acquire)) {
                 std.Thread.yield() catch {};
