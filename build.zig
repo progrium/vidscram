@@ -9,6 +9,8 @@
 //!   zig build bench                retrieval benchmarks
 //!   zig build check                E1 unattended check (ci/check.sh adds lane results)
 //!   zig build test-<module>        one module's tests
+//!   zig build b1 -- --out <dir>    perception spike B1
+//!   zig build spike-a1             audio spike A1
 //!
 //! The headless build links no Apple frameworks; the Core Audio adapter
 //! will be added behind a target check so Linux CI builds everything.
@@ -161,13 +163,28 @@ pub fn build(b: *std.Build) void {
     update.addCopyFileToSource(golden_out, "fixtures/golden.zig");
     golden_step.dependOn(&update.step);
 
+    // Lane experiment runners.
+    const runners = [_]struct { step: []const u8, desc: []const u8, path: []const u8, deps: []const []const u8 }{
+        .{ .step = "b1", .desc = "Run spike B1 (pass args after --, e.g. -- --out zig-out/b1)", .path = "eval/perception/main.zig", .deps = &.{ "contracts", "fixture", "dsp" } },
+        .{ .step = "spike-a1", .desc = "Run spike A1 (pass -- <out-dir> [wall-seconds])", .path = "engine/audio/spike_a1.zig", .deps = &.{ "contracts", "fixture", "clock", "dsp", "search" } },
+    };
+    for (runners) |r| {
+        const m = b.createModule(.{ .root_source_file = b.path(r.path), .target = target, .optimize = optimize });
+        for (r.deps) |dep| m.addImport(dep, mods[indexOf(dep)]);
+        const exe = b.addExecutable(.{ .name = r.step, .root_module = m });
+        const run_exe = b.addRunArtifact(exe);
+        run_exe.setCwd(b.path("."));
+        run_exe.addPassthruArgs();
+        b.step(r.step, r.desc).dependOn(&run_exe.step);
+    }
+
     // Benchmarks.
     const bench_mod = b.createModule(.{
         .root_source_file = b.path("bench/search/main.zig"),
         .target = target,
         .optimize = optimize,
     });
-    for ([_][]const u8{ "contracts", "search", "fixture" }) |dep| bench_mod.addImport(dep, mods[indexOf(dep)]);
+    for ([_][]const u8{ "contracts", "search", "fixture", "dsp" }) |dep| bench_mod.addImport(dep, mods[indexOf(dep)]);
     const bench = b.addExecutable(.{ .name = "bench-search", .root_module = bench_mod });
     const bench_step = b.step("bench", "Run benchmarks (use -Doptimize=ReleaseFast)");
     bench_step.dependOn(&b.addRunArtifact(bench).step);

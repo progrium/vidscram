@@ -36,7 +36,8 @@ pub const Candidate = extern struct {
     kind: t.Kind,
     _pad: [3]u8 = .{ 0, 0, 0 },
     source_sample: t.Sample,
-    /// Index-space distance (L1 for attacks, L2 for bodies).
+    /// Index-space L1 distance (both attack and body spaces; see
+    /// SCHEMA.md "Index vectors").
     retrieval_distance: f32,
     /// Combined perceptual distance after reranking; omitted before.
     perceptual_distance: t.Cost = .omitted,

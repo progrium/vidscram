@@ -23,6 +23,17 @@ Replay, live mode and the causality harness all drive `engine/audio`'s `pub cons
 * **Schedule.** An attack with onset *o* is due at `o + 384` (`schedule_offset`). Its query may observe `[0, o + 168)` (`attack_prefix`). That leaves `384 - 168 = 216` samples for block rounding, detection, search, handoff and the output block. After the worst-case block rounding (63) and one output block (64), about 89 samples remain. The render event records every step exactly, so slack can be measured per event.
 * **Source positions.** `source_sample` is an offset from the source's first PCM sample. Its position in `audio.pcm` is `pcm_start + source_sample`. Nothing crosses `pcm_end`.
 
+## Index vectors
+
+Both index spaces use **L1 distance**. Lane B owns both layouts and defines them in `engine/dsp`. Changing a layout bumps `collection.feature_version`.
+
+| Kind | Floats | Layout |
+|---|---|---|
+| attack | 12 | 8 compressed band values, 3 rise values, 1 brightness. Scaled so that L1 is the attack score (spec §5). |
+| body | 32 | Cue-weighted perceptual layout built from `dsp.body.Features`: 24 ERB values, centroid, RMS and high-band fraction of recent hops, periodicity, flatness and pitch. Each group is scaled by its cue's share of the body score, so L1 approximates the perceptual distance. |
+
+Spec §4 originally specified the body index as 24 log-mel energies plus 6 deltas, periodicity and log2 pitch, searched with L2. M2 (`reports/search/M2.md`) measured that layout's recall of the exhaustive perceptual winner at only ~67% in the top 32, even at 256 candidates. The cue-weighted L1 vector reached 92.5% (percussion), 98% (speech) and 98% (melody) on the generated corpus. Following spec §6, the fix went into the features, not the search budget. Real-recording recall is still unverified.
+
 ## JSON lines
 
 One flat object per line. The first key is `"type"`, followed by the record's fields in declaration order. Padding fields (`_pad*`) are never written. Readers ignore unknown keys, so new fields may be appended. Removing or renaming a field is a contract change.
@@ -63,7 +74,7 @@ Invariant: `onset_sample ≤ observation_end ≤ deadline`, and `observation_end
 {"type":"candidate","event_id":1,"fragment_id":"fedcba9876543210","source_id":1,"kind":"body","source_sample":9600,"retrieval_distance":0.125,"perceptual_distance":0.25,"costs":{"band":null,"rise":null,"brightness":null,"timbre":0.1,"dynamics":0.2,"texture":0.3,"pitch":null,"level":null}}
 ```
 
-Ranking is a total order: lower distance first, then lower `fragment_id` (`candidate.rank`). Use `retrievalLessThan` for index order and `perceptualLessThan` after reranking. Omitted perceptual distances sort last.
+`retrieval_distance` is L1 in both spaces. Ranking is a total order: lower distance first, then lower `fragment_id` (`candidate.rank`). Use `retrievalLessThan` for index order and `perceptualLessThan` after reranking. Omitted perceptual distances sort last.
 
 ### `render_event`
 
