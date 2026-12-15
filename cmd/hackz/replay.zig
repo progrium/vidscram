@@ -413,18 +413,26 @@ fn runChecksWith(
         const fixture = @import("fixture");
         const bytes = try std.Io.Dir.cwd().readFileAlloc(io, path, a, .limited(1 << 26));
         const exp = try std.json.parseFromSliceLeaky(fixture.tiny.Expected, a, bytes, .{ .ignore_unknown_fields = true });
+        // Onset estimates may be off by the 1 ms residual attack
+        // alignment of spec §3; placement on the scheduled sample is exact.
         var found: usize = 0;
+        var worst: Sample = 0;
         for (exp.performance_hits) |h| {
+            var best: ?Sample = null;
             for (run.rec.items()) |r| switch (r.payload) {
-                .render => |e| if (e.transition == .attack and e.due_sample == h.due_sample and e.actual_sample == h.due_sample) {
-                    found += 1;
-                    break;
+                .render => |e| if (e.transition == .attack and e.actual_sample == e.due_sample) {
+                    const err = @as(Sample, @intCast(@abs(e.due_sample - h.due_sample)));
+                    if (err <= onset_tolerance and (best == null or err < best.?)) best = err;
                 },
                 else => {},
             };
+            if (best) |b| {
+                found += 1;
+                worst = @max(worst, b);
+            }
         }
         const n = exp.performance_hits.len;
-        try add(a, checks, "expected_onsets", if (found == n) .pass else .fail, "{d} of {d} expected hits played at onset + {d}", .{ found, n, c.schedule_offset });
+        try add(a, checks, "expected_onsets", if (found == n) .pass else .fail, "{d} of {d} expected hits played within {d} samples of onset + {d} (largest error {d})", .{ found, n, onset_tolerance, c.schedule_offset, worst });
     }
 
     // Golden trace and output hashes.
@@ -466,6 +474,8 @@ fn runChecksWith(
 pub const Recovery = struct { scored: usize = 0, correct: usize = 0 };
 
 pub const recovery_tolerance: Sample = 480; // 10 ms
+/// Residual attack alignment allowance (spec §3: 1 ms).
+pub const onset_tolerance: Sample = 48;
 
 pub fn bodyRecovery(loaded: *const c.engine.Loaded, truth: anytype, records: []const c.causality.Record) Recovery {
     var r: Recovery = .{};
